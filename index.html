@@ -13,7 +13,7 @@ header{background:#292521;color:white;padding:18px;font-size:22px;font-weight:bo
 main{max-width:800px;margin:auto;padding:15px 12px 90px}
 .card{background:white;border-radius:14px;padding:16px;margin-bottom:13px;box-shadow:0 3px 12px #0000000c}
 h2{font-size:18px;margin:0 0 13px}
-input,textarea,select{width:100%;padding:12px;border:1px solid #ddd;border-radius:9px;margin:6px 0 12px;font-size:15px}
+input,textarea,select{width:100%;padding:12px;border:1px solid #ddd;border-radius:9px;margin:6px 0 12px;font-size:15px;background:white}
 button{border:0;background:#a7352b;color:white;padding:11px 14px;border-radius:9px;font-weight:bold;cursor:pointer}
 button:disabled{opacity:.4}
 .secondary{background:#eee9e2;color:#292521}
@@ -35,6 +35,7 @@ nav button{flex:1;max-width:180px;background:white;color:#555;font-size:12px}
 nav button.active{background:#f3dfdc;color:#8e2923}
 .hidden{display:none!important}
 label{font-size:13px;font-weight:bold}
+.menu-sugar{margin-top:10px;padding-top:8px;border-top:1px solid #eee}
 @media(min-width:600px){.grid{grid-template-columns:repeat(4,1fr)}}
 </style>
 </head>
@@ -45,7 +46,7 @@ label{font-size:13px;font-weight:bold}
 <section id="login" class="card">
 <h2>Login Pelayan</h2>
 <label>Email</label>
-<input id="email" type="email" placeholder="waiter1@gmail.com">
+<input id="email" type="email" placeholder="Email akun pelayan">
 <label>Password</label>
 <input id="password" type="password" placeholder="Password akun">
 <button onclick="login()" style="width:100%">Masuk</button>
@@ -95,6 +96,24 @@ label{font-size:13px;font-weight:bold}
 
 <section id="stockPage" class="hidden">
 <div class="card">
+<h2>Tambah Menu Baru</h2>
+<p class="muted">Menu dan kategori baru akan langsung tersedia untuk pemesanan.</p>
+
+<label>Nama menu</label>
+<input id="newMenuName" placeholder="Contoh: Es jeruk">
+
+<label>Kategori</label>
+<input id="newMenuCategory" list="categoryOptions" placeholder="Contoh: Minuman dingin">
+<datalist id="categoryOptions"></datalist>
+
+<label>Stok awal (porsi)</label>
+<input id="newMenuStock" type="number" min="0" step="1" placeholder="Contoh: 20">
+
+<button id="addMenuButton" onclick="addMenu()" style="width:100%">Tambah Menu</button>
+<div id="addMenuMsg"></div>
+</div>
+
+<div class="card">
 <h2>Pengelolaan Stok</h2>
 <p class="muted">Setiap perubahan stok akan dicatat.</p>
 <div id="stockList"></div>
@@ -106,7 +125,7 @@ label{font-size:13px;font-weight:bold}
 <nav id="navigation" class="hidden">
 <button id="navOrder" class="active" onclick="showPage('orderPage',this)">Pesanan Baru</button>
 <button onclick="showPage('historyPage',this)">Daftar Pesanan</button>
-<button onclick="showPage('stockPage',this)">Stok Menu</button>
+<button onclick="showPage('stockPage',this)">Stok & Menu</button>
 </nav>
 
 <script>
@@ -115,11 +134,16 @@ const PUBLIC_KEY="sb_publishable_eql4V3psPuJ50bY6SBADxw_fngIM6Gz";
 const db=supabase.createClient(PROJECT_URL,PUBLIC_KEY);
 
 let user=null,profile=null,rooms=[],tables=[],menus=[];
-let room=null,table=null,category="Semua",cart={};
-let sugarSelections={};
+let room=null,table=null,category="Semua",cart={},sugarSelections={};
 
 function el(id){return document.getElementById(id)}
-function safe(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+
+function safe(v){
+ return String(v??"").replace(/[&<>"']/g,c=>({
+  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+ }[c]));
+}
+
 function message(id,text,type="notice"){
  el(id).innerHTML=text?`<div class="notice ${type}">${safe(text)}</div>`:"";
 }
@@ -168,46 +192,77 @@ async function loadBase(){
   db.from("restaurant_tables").select("*").order("id"),
   db.from("menu_items").select("*").eq("active",true).order("category").order("name")
  ]);
+
  if(r.error||t.error||m.error){
-  alert(r.error?.message||t.error?.message||m.error?.message);return;
+  alert(r.error?.message||t.error?.message||m.error?.message);
+  return;
  }
- rooms=r.data||[];tables=t.data||[];menus=m.data||[];
- renderRooms();renderTables();renderCategories();renderMenus();
+
+ rooms=r.data||[];
+ tables=t.data||[];
+ menus=m.data||[];
+
+ renderRooms();
+ renderTables();
+ renderCategories();
+ renderMenus();
+ renderCategoryOptions();
 }
 
 function renderRooms(){
  el("rooms").innerHTML=rooms.map(r=>
- `<button class="${room===r.id?"active":"secondary"}" onclick="chooseRoom('${safe(r.id)}')">Ruangan ${safe(r.id)}<br><small>${r.table_count} meja</small></button>`
+ `<button class="${room===r.id?"active":"secondary"}" onclick="chooseRoom('${safe(r.id)}')">
+ Ruangan ${safe(r.id)}<br><small>${r.table_count} meja</small></button>`
  ).join("");
 }
+
 function chooseRoom(id){
- room=id;table=null;cart={};
- renderRooms();renderTables();updateCart();
+ room=id;
+ table=null;
+ cart={};
+ sugarSelections={};
+ renderRooms();
+ renderTables();
+ updateCart();
  el("selectedTable").textContent="Belum pilih meja";
 }
+
 function renderTables(){
  const list=tables.filter(t=>t.room_id===room);
  el("tables").innerHTML=list.map(t=>
- `<button class="${table===t.id?"active":"secondary"}" onclick="chooseTable('${safe(t.id)}')">Meja ${t.table_number}</button>`
+ `<button class="${table===t.id?"active":"secondary"}" onclick="chooseTable('${safe(t.id)}')">
+ Meja ${t.table_number}</button>`
  ).join("")||'<p class="muted">Pilih ruangan dahulu.</p>';
 }
+
 function chooseTable(id){
- table=id;renderTables();
+ table=id;
+ renderTables();
  el("selectedTable").textContent="Meja "+id;
  updateCart();
 }
+
 function renderCategories(){
  const cats=["Semua",...new Set(menus.map(m=>m.category))];
+ if(!cats.includes(category))category="Semua";
+
  el("categories").innerHTML=cats.map(c=>
  `<button class="${category===c?"active":"secondary"}" onclick="chooseCategory('${safe(c)}')">${safe(c)}</button>`
  ).join("");
 }
+
 function chooseCategory(c){
- category=c;renderCategories();renderMenus();
+ category=c;
+ renderCategories();
+ renderMenus();
 }
 
 function isDrink(m){
- return String(m.category).startsWith("Minuman");
+ return String(m.category||"").toLowerCase().startsWith("minuman");
+}
+
+function cartKey(id,sugar){
+ return id+"__"+sugar;
 }
 
 function renderMenus(){
@@ -218,7 +273,7 @@ function renderMenus(){
  el("menus").innerHTML=list.map(m=>{
   const drink=isDrink(m);
   const sugar=sugarSelections[m.id]||"Normal Sugar";
-  const key=drink?m.id+"__"+sugar:m.id;
+  const key=drink?cartKey(m.id,sugar):m.id;
   const qty=cart[key]||0;
 
   return `
@@ -235,12 +290,14 @@ function renderMenus(){
     </div>
    </div>
    ${drink?`
-    <label>Tingkat Manis</label>
-    <select onchange="chooseSugar('${m.id}',this.value)">
-     <option value="Normal Sugar" ${sugar==="Normal Sugar"?"selected":""}>Normal Sugar</option>
-     <option value="Less Sugar" ${sugar==="Less Sugar"?"selected":""}>Less Sugar</option>
-     <option value="No Sugar" ${sugar==="No Sugar"?"selected":""}>No Sugar</option>
-    </select>
+    <div class="menu-sugar">
+     <label>Tingkat Manis</label>
+     <select onchange="chooseSugar('${m.id}',this.value)">
+      <option value="Normal Sugar" ${sugar==="Normal Sugar"?"selected":""}>Normal Sugar</option>
+      <option value="Less Sugar" ${sugar==="Less Sugar"?"selected":""}>Less Sugar</option>
+      <option value="No Sugar" ${sugar==="No Sugar"?"selected":""}>No Sugar</option>
+     </select>
+    </div>
    `:""}
   </div>`;
  }).join("")||'<p class="muted">Tidak ada menu aktif.</p>';
@@ -257,7 +314,7 @@ function changeQty(id,delta){
 
  const drink=isDrink(m);
  const sugar=sugarSelections[id]||"Normal Sugar";
- const key=drink?id+"__"+sugar:id;
+ const key=drink?cartKey(id,sugar):id;
 
  const current=cart[key]||0;
  const totalForMenu=Object.entries(cart)
@@ -286,7 +343,6 @@ function updateCart(){
  el("sendOrder").disabled=!table||count===0;
 }
 
-
 async function sendOrder(){
  const items=Object.entries(cart).map(([key,quantity])=>{
   const parts=key.split("__");
@@ -294,7 +350,7 @@ async function sendOrder(){
   const item={menu_id,quantity};
 
   if(parts.length>1){
-   item.sugar_level=parts[1];
+   item.sugar_level=parts.slice(1).join("__");
   }
 
   return item;
@@ -318,88 +374,206 @@ async function sendOrder(){
  cart={};
  sugarSelections={};
  el("note").value="";
-
  message("orderMsg","Pesanan #"+data+" berhasil dikirim.","success");
 
  await loadBase();
  updateCart();
 }
 
-
 function showPage(id,button){
- ["orderPage","historyPage","stockPage"].forEach(p=>el(p).classList.toggle("hidden",p!==id));
+ ["orderPage","historyPage","stockPage"].forEach(p=>
+  el(p).classList.toggle("hidden",p!==id)
+ );
+
  document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
  button.classList.add("active");
+
  if(id==="historyPage")loadOrders();
  if(id==="stockPage")loadStock();
 }
 
 async function loadOrders(){
  el("orders").innerHTML="Memuat pesanan...";
- const {data,error}=await db.from("orders").select("*").order("created_at",{ascending:false}).limit(50);
+
+ const {data,error}=await db.from("orders")
+  .select("*").order("created_at",{ascending:false}).limit(50);
+
  if(error){el("orders").textContent=error.message;return}
  if(!data.length){el("orders").textContent="Belum ada pesanan.";return}
+
  const ids=data.map(o=>o.id);
  const result=await db.from("order_items").select("*").in("order_id",ids);
+
  if(result.error){el("orders").textContent=result.error.message;return}
+
  const items=result.data||[];
+
  el("orders").innerHTML=data.map(o=>{
   const lines=items.filter(i=>i.order_id===o.id);
+
   return `<div class="item">
-   <div class="row"><b>Pesanan #${o.id}</b><span class="badge">${safe(o.status)}</span></div>
+   <div class="row">
+    <b>Pesanan #${o.id}</b>
+    <span class="badge">${safe(o.status)}</span>
+   </div>
    <p class="muted">Meja ${safe(o.table_id)} · ${new Date(o.created_at).toLocaleString("id-ID")}</p>
+
    ${lines.map(i=>`
- <div>
-  ${safe(i.menu_name)} × ${i.quantity}
-  ${i.sugar_level?`<span class="badge">${safe(i.sugar_level)}</span>`:""}
- </div>
-`).join("")}
+    <div style="margin:6px 0">
+     ${safe(i.menu_name)} × ${i.quantity}
+     ${i.sugar_level?`<span class="badge">${safe(i.sugar_level)}</span>`:""}
+    </div>
+   `).join("")}
+
    ${o.note?`<p class="muted">Catatan: ${safe(o.note)}</p>`:""}
+
    <div class="row" style="margin-top:10px;flex-wrap:wrap">
-   ${o.status==="Menunggu"?`<button onclick="updateStatus(${o.id},'Diproses')">Proses</button>`:""}
-   ${o.status==="Diproses"?`<button class="green" onclick="updateStatus(${o.id},'Selesai')">Selesai</button>`:""}
-   ${o.status!=="Selesai"&&o.status!=="Dibatalkan"?`<button class="danger" onclick="cancelOrder(${o.id})">Batalkan</button>`:""}
-   </div></div>`;
+    ${o.status==="Menunggu"?`<button onclick="updateStatus(${o.id},'Diproses')">Proses</button>`:""}
+    ${o.status==="Diproses"?`<button class="green" onclick="updateStatus(${o.id},'Selesai')">Selesai</button>`:""}
+    ${o.status!=="Selesai"&&o.status!=="Dibatalkan"?`<button class="danger" onclick="cancelOrder(${o.id})">Batalkan</button>`:""}
+   </div>
+  </div>`;
  }).join("");
 }
 
 async function updateStatus(id,status){
  if(!confirm("Ubah status pesanan #"+id+" menjadi "+status+"?"))return;
- const {error}=await db.rpc("update_order_status",{p_order_id:id,p_status:status});
- if(error)alert(error.message);else loadOrders();
+
+ const {error}=await db.rpc("update_order_status",{
+  p_order_id:id,p_status:status
+ });
+
+ if(error)alert(error.message);
+ else loadOrders();
 }
+
 async function cancelOrder(id){
  if(!confirm("Batalkan pesanan #"+id+"? Stok akan dikembalikan."))return;
+
  const {error}=await db.rpc("cancel_order",{p_order_id:id});
- if(error)alert(error.message);else loadOrders();
+
+ if(error)alert(error.message);
+ else loadOrders();
+}
+
+function renderCategoryOptions(){
+ const cats=[...new Set(menus.map(m=>m.category))];
+
+ el("categoryOptions").innerHTML=cats.map(c=>
+  `<option value="${safe(c)}"></option>`
+ ).join("");
+}
+
+async function addMenu(){
+ const name=el("newMenuName").value.trim();
+ const cat=el("newMenuCategory").value.trim();
+ const stockText=el("newMenuStock").value;
+ const stock=Number(stockText);
+
+ message("addMenuMsg","");
+
+ if(!name||!cat||stockText===""){
+  message("addMenuMsg","Nama menu, kategori, dan stok wajib diisi.","error");
+  return;
+ }
+
+ if(!Number.isInteger(stock)||stock<0){
+  message("addMenuMsg","Stok awal harus berupa angka bulat nol atau lebih.","error");
+  return;
+ }
+
+ const button=el("addMenuButton");
+ button.disabled=true;
+ button.textContent="Menyimpan...";
+
+ const {data,error}=await db.rpc("add_menu",{
+  p_name:name,
+  p_category:cat,
+  p_initial_stock:stock
+ });
+
+ button.disabled=false;
+ button.textContent="Tambah Menu";
+
+ if(error){
+  message("addMenuMsg",error.message,"error");
+  return;
+ }
+
+ el("newMenuName").value="";
+ el("newMenuCategory").value="";
+ el("newMenuStock").value="";
+
+ message("addMenuMsg","Menu berhasil ditambahkan. ID: "+data,"success");
+
+ await loadBase();
+ await loadStock();
 }
 
 async function loadStock(){
  el("stockList").innerHTML="Memuat stok...";
- const {data,error}=await db.from("menu_items").select("*").eq("active",true).order("category").order("name");
+
+ const {data,error}=await db.from("menu_items")
+  .select("*").eq("active",true).order("category").order("name");
+
  if(error){el("stockList").textContent=error.message;return}
+
  menus=data||[];
+ renderCategoryOptions();
+
  el("stockList").innerHTML=menus.map(m=>`
- <div class="item row">
- <div><b>${safe(m.name)}</b><div class="muted">${safe(m.category)} · ${m.stock} porsi</div></div>
- <button class="secondary" onclick="adjustStock('${m.id}','${safe(m.name)}')">Ubah stok</button>
- </div>`).join("");
+  <div class="item row">
+   <div>
+    <b>${safe(m.name)}</b>
+    <div class="muted">${safe(m.category)} · ${m.stock} porsi</div>
+   </div>
+   <button class="secondary" onclick="adjustStock('${m.id}','${safe(m.name)}')">Ubah stok</button>
+  </div>
+ `).join("")||'<p class="muted">Belum ada menu.</p>';
 }
+
 async function adjustStock(id,name){
  const raw=prompt("Perubahan stok "+name+". Gunakan angka positif untuk menambah, negatif untuk mengurangi.");
+
  if(raw===null)return;
+
  const change=Number(raw);
- if(!Number.isInteger(change)||change===0){alert("Masukkan angka bulat selain nol.");return}
+
+ if(!Number.isInteger(change)||change===0){
+  alert("Masukkan angka bulat selain nol.");
+  return;
+ }
+
  const reason=prompt("Alasan perubahan stok:");
- if(!reason?.trim()){alert("Alasan wajib diisi.");return}
- const {error}=await db.rpc("adjust_stock",{p_menu_id:id,p_change:change,p_reason:reason.trim()});
- if(error)alert(error.message);else{alert("Stok berhasil diubah.");loadStock()}
+
+ if(!reason?.trim()){
+  alert("Alasan wajib diisi.");
+  return;
+ }
+
+ const {error}=await db.rpc("adjust_stock",{
+  p_menu_id:id,
+  p_change:change,
+  p_reason:reason.trim()
+ });
+
+ if(error)alert(error.message);
+ else{
+  alert("Stok berhasil diubah.");
+  await loadStock();
+  await loadBase();
+ }
 }
 
 async function restoreSession(){
  const {data}=await db.auth.getSession();
- if(data.session){user=data.session.user;await startApp()}
+
+ if(data.session){
+  user=data.session.user;
+  await startApp();
+ }
 }
+
 restoreSession();
 </script>
 </body>
