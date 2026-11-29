@@ -116,6 +116,7 @@ const db=supabase.createClient(PROJECT_URL,PUBLIC_KEY);
 
 let user=null,profile=null,rooms=[],tables=[],menus=[];
 let room=null,table=null,category="Semua",cart={};
+let sugarSelections={};
 
 function el(id){return document.getElementById(id)}
 function safe(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
@@ -204,47 +205,126 @@ function renderCategories(){
 function chooseCategory(c){
  category=c;renderCategories();renderMenus();
 }
-function renderMenus(){
- const list=category==="Semua"?menus:menus.filter(m=>m.category===category);
- el("menus").innerHTML=list.map(m=>`
- <div class="item row">
- <div><b>${safe(m.name)}</b><div class="muted">${safe(m.category)} · Stok ${m.stock}</div></div>
- <div class="row">
- <button class="secondary" onclick="changeQty('${m.id}',-1)">−</button>
- <b>${cart[m.id]||0}</b>
- <button onclick="changeQty('${m.id}',1)" ${m.stock<=0?"disabled":""}>+</button>
- </div>
- </div>`).join("")||'<p class="muted">Tidak ada menu aktif.</p>';
+
+function isDrink(m){
+ return String(m.category).startsWith("Minuman");
 }
+
+function renderMenus(){
+ const list=category==="Semua"
+  ?menus
+  :menus.filter(m=>m.category===category);
+
+ el("menus").innerHTML=list.map(m=>{
+  const drink=isDrink(m);
+  const sugar=sugarSelections[m.id]||"Normal Sugar";
+  const key=drink?m.id+"__"+sugar:m.id;
+  const qty=cart[key]||0;
+
+  return `
+  <div class="item">
+   <div class="row">
+    <div>
+     <b>${safe(m.name)}</b>
+     <div class="muted">${safe(m.category)} · Stok ${m.stock}</div>
+    </div>
+    <div class="row">
+     <button class="secondary" onclick="changeQty('${m.id}',-1)" ${qty<=0?"disabled":""}>−</button>
+     <b>${qty}</b>
+     <button onclick="changeQty('${m.id}',1)" ${m.stock<=0?"disabled":""}>+</button>
+    </div>
+   </div>
+   ${drink?`
+    <label>Tingkat Manis</label>
+    <select onchange="chooseSugar('${m.id}',this.value)">
+     <option value="Normal Sugar" ${sugar==="Normal Sugar"?"selected":""}>Normal Sugar</option>
+     <option value="Less Sugar" ${sugar==="Less Sugar"?"selected":""}>Less Sugar</option>
+     <option value="No Sugar" ${sugar==="No Sugar"?"selected":""}>No Sugar</option>
+    </select>
+   `:""}
+  </div>`;
+ }).join("")||'<p class="muted">Tidak ada menu aktif.</p>';
+}
+
+function chooseSugar(id,value){
+ sugarSelections[id]=value;
+ renderMenus();
+}
+
 function changeQty(id,delta){
  const m=menus.find(x=>x.id===id);
- const n=(cart[id]||0)+delta;
- if(n<0)return;
- if(n>m.stock){message("orderMsg","Stok tidak mencukupi.","error");return}
- if(n===0)delete cart[id];else cart[id]=n;
- renderMenus();updateCart();
+ if(!m)return;
+
+ const drink=isDrink(m);
+ const sugar=sugarSelections[id]||"Normal Sugar";
+ const key=drink?id+"__"+sugar:id;
+
+ const current=cart[key]||0;
+ const totalForMenu=Object.entries(cart)
+  .filter(([k])=>k===id||k.startsWith(id+"__"))
+  .reduce((sum,[k,v])=>sum+v,0);
+
+ const next=current+delta;
+
+ if(next<0)return;
+
+ if(delta>0&&totalForMenu>=m.stock){
+  message("orderMsg","Stok tidak mencukupi.","error");
+  return;
+ }
+
+ if(next===0)delete cart[key];
+ else cart[key]=next;
+
+ renderMenus();
+ updateCart();
 }
+
 function updateCart(){
  const count=Object.values(cart).reduce((a,b)=>a+b,0);
  el("totalItems").textContent=count+" porsi";
  el("sendOrder").disabled=!table||count===0;
 }
 
+
 async function sendOrder(){
- const items=Object.entries(cart).map(([menu_id,quantity])=>({menu_id,quantity}));
+ const items=Object.entries(cart).map(([key,quantity])=>{
+  const parts=key.split("__");
+  const menu_id=parts[0];
+  const item={menu_id,quantity};
+
+  if(parts.length>1){
+   item.sugar_level=parts[1];
+  }
+
+  return item;
+ });
+
  el("sendOrder").disabled=true;
  message("orderMsg","Mengirim pesanan...");
+
  const {data,error}=await db.rpc("create_order",{
-  p_table_id:table,p_items:items,p_note:el("note").value.trim()
+  p_table_id:table,
+  p_items:items,
+  p_note:el("note").value.trim()
  });
+
  if(error){
   message("orderMsg",error.message,"error");
-  el("sendOrder").disabled=false;return;
+  el("sendOrder").disabled=false;
+  return;
  }
- cart={};el("note").value="";
+
+ cart={};
+ sugarSelections={};
+ el("note").value="";
+
  message("orderMsg","Pesanan #"+data+" berhasil dikirim.","success");
- await loadBase();updateCart();
+
+ await loadBase();
+ updateCart();
 }
+
 
 function showPage(id,button){
  ["orderPage","historyPage","stockPage"].forEach(p=>el(p).classList.toggle("hidden",p!==id));
@@ -268,7 +348,12 @@ async function loadOrders(){
   return `<div class="item">
    <div class="row"><b>Pesanan #${o.id}</b><span class="badge">${safe(o.status)}</span></div>
    <p class="muted">Meja ${safe(o.table_id)} · ${new Date(o.created_at).toLocaleString("id-ID")}</p>
-   ${lines.map(i=>`<div>${safe(i.menu_name)} × ${i.quantity}</div>`).join("")}
+   ${lines.map(i=>`
+ <div>
+  ${safe(i.menu_name)} × ${i.quantity}
+  ${i.sugar_level?`<span class="badge">${safe(i.sugar_level)}</span>`:""}
+ </div>
+`).join("")}
    ${o.note?`<p class="muted">Catatan: ${safe(o.note)}</p>`:""}
    <div class="row" style="margin-top:10px;flex-wrap:wrap">
    ${o.status==="Menunggu"?`<button onclick="updateStatus(${o.id},'Diproses')">Proses</button>`:""}
