@@ -23,8 +23,8 @@ button:disabled{opacity:.4}
 .item{border:1px solid #e8e3dc;border-radius:10px;padding:11px;margin:8px 0}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .muted{font-size:12px;color:#777}
-.tabs{display:flex;gap:7px;overflow:auto;margin-bottom:10px}
-.tabs button{white-space:nowrap}
+.tabs{display:flex;gap:7px;overflow-x:auto;margin-bottom:10px;padding-bottom:4px}
+.tabs button{white-space:nowrap;flex-shrink:0}
 .active{background:#f3dfdc;color:#8e2923;border:1px solid #c77b72}
 .badge{font-size:12px;background:#eee;padding:5px 8px;border-radius:20px;display:inline-block;margin:2px}
 .notice{padding:10px;border-radius:8px;background:#f9edda;margin:10px 0;font-size:13px}
@@ -36,12 +36,10 @@ nav button.active{background:#f3dfdc;color:#8e2923}
 .hidden{display:none!important}
 label{font-size:13px;font-weight:bold}
 .menu-sugar,.menu-egg{margin-top:10px;padding-top:8px;border-top:1px solid #eee}
-.stock-category{margin-top:18px}
-.stock-category:first-child{margin-top:0}
-.stock-category-title{font-size:16px;padding:11px 12px;background:#f5f3ef;border-radius:9px;margin-bottom:9px}
 .search-box{position:relative}
 .search-box input{padding-left:40px}
-.search-icon{position:absolute;left:13px;top:17px;color:#888;font-size:17px}
+.search-icon{position:absolute;left:13px;top:17px;color:#888;font-size:17px;pointer-events:none}
+.stock-category-title{font-size:16px;padding:11px 12px;background:#f5f3ef;border-radius:9px;margin:12px 0 9px}
 @media(min-width:600px){.grid{grid-template-columns:repeat(4,1fr)}}
 </style>
 </head>
@@ -88,10 +86,23 @@ label{font-size:13px;font-weight:bold}
 <h2>3. Pilih Menu</h2>
 <span id="selectedTable" class="badge">Belum pilih meja</span>
 </div>
+
+<div class="search-box">
+<span class="search-icon">⌕</span>
+<input
+ id="menuSearch"
+ type="search"
+ placeholder="Cari nama menu atau kategori..."
+ oninput="renderMenus()"
+>
+</div>
+
 <div id="categories" class="tabs"></div>
 <div id="menus"></div>
+
 <label>Catatan pesanan</label>
 <textarea id="note" placeholder="Catatan khusus pelanggan"></textarea>
+
 <div class="row">
 <b id="totalItems">0 porsi</b>
 <button id="sendOrder" onclick="sendOrder()" disabled>Kirim Pesanan</button>
@@ -156,7 +167,7 @@ Hapus Kategori dan Semua Menunya
 <span id="stockMenuCount" class="badge">0 menu</span>
 </div>
 
-<p class="muted">Menu sekarang dikelompokkan berdasarkan kategori. Gunakan pencarian untuk menemukan menu dengan cepat.</p>
+<p class="muted">Pilih kategori untuk melihat daftar menu. Gunakan pencarian untuk menemukan menu dengan cepat.</p>
 
 <div class="search-box">
 <span class="search-icon">⌕</span>
@@ -168,6 +179,7 @@ Hapus Kategori dan Semua Menunya
 >
 </div>
 
+<div id="stockCategories" class="tabs"></div>
 <div id="stockList"></div>
 </div>
 
@@ -187,7 +199,7 @@ const PUBLIC_KEY="sb_publishable_eql4V3psPuJ50bY6SBADxw_fngIM6Gz";
 const db=supabase.createClient(PROJECT_URL,PUBLIC_KEY);
 
 let user=null,profile=null,rooms=[],tables=[],menus=[];
-let room=null,table=null,category="Semua",cart={};
+let room=null,table=null,category="Semua",stockCategory="Semua",cart={};
 let sugarSelections={},eggSelections={};
 
 const protectedCategories=[
@@ -385,9 +397,18 @@ function parseCartKey(key){
 }
 
 function renderMenus(){
- const list=category==="Semua"
+ const search=el("menuSearch").value.trim().toLowerCase();
+
+ let list=category==="Semua"
   ?menus
   :menus.filter(m=>m.category===category);
+
+ if(search){
+  list=list.filter(m=>
+   String(m.name||"").toLowerCase().includes(search)||
+   String(m.category||"").toLowerCase().includes(search)
+  );
+ }
 
  el("menus").innerHTML=list.map(m=>{
   const drink=isDrink(m);
@@ -439,7 +460,7 @@ function renderMenus(){
     </div>
    `:""}
   </div>`;
- }).join("")||'<p class="muted">Tidak ada menu aktif.</p>';
+ }).join("")||'<p class="muted">Menu tidak ditemukan. Coba kata pencarian lain atau pilih kategori lain.</p>';
 }
 
 function chooseSugar(id,value){
@@ -654,61 +675,68 @@ function renderDeleteCategoryOptions(){
   ).join("");
 }
 
-/* Pengelolaan stok ditampilkan per kategori */
+/* Kategori pengelolaan stok */
+function renderStockCategories(){
+ const cats=["Semua",...new Set(menus.map(m=>m.category))];
+
+ if(!cats.includes(stockCategory)){
+  stockCategory="Semua";
+ }
+
+ el("stockCategories").innerHTML=cats.map(c=>
+  `<button class="${stockCategory===c?"active":"secondary"}" onclick="chooseStockCategory('${safe(c)}')">${safe(c)}</button>`
+ ).join("");
+}
+
+function chooseStockCategory(c){
+ stockCategory=c;
+ renderStockCategories();
+ renderStockList();
+}
+
+/* Daftar stok mengikuti kategori yang dipilih */
 function renderStockList(){
  const search=el("stockSearch").value.trim().toLowerCase();
 
- const filtered=menus.filter(m=>{
-  const name=String(m.name||"").toLowerCase();
-  const cat=String(m.category||"").toLowerCase();
+ let filtered=stockCategory==="Semua"
+  ?menus
+  :menus.filter(m=>m.category===stockCategory);
 
-  return !search||name.includes(search)||cat.includes(search);
- });
+ if(search){
+  filtered=filtered.filter(m=>
+   String(m.name||"").toLowerCase().includes(search)||
+   String(m.category||"").toLowerCase().includes(search)
+  );
+ }
 
  el("stockMenuCount").textContent=filtered.length+" menu";
 
  if(!filtered.length){
   el("stockList").innerHTML=
-   '<p class="muted">Menu tidak ditemukan. Coba kata pencarian lain.</p>';
+   '<p class="muted">Menu tidak ditemukan. Coba kata pencarian lain atau pilih kategori lain.</p>';
   return;
  }
 
- const categories=[...new Set(filtered.map(m=>m.category))]
-  .sort((a,b)=>String(a).localeCompare(String(b),"id"));
-
- el("stockList").innerHTML=categories.map(cat=>{
-  const categoryMenus=filtered
-   .filter(m=>m.category===cat)
-   .sort((a,b)=>String(a.name).localeCompare(String(b.name),"id"));
-
-  return `
-   <div class="stock-category">
-    <div class="row stock-category-title">
-     <b>${safe(cat)}</b>
-     <span class="badge">${categoryMenus.length} menu</span>
+ el("stockList").innerHTML=filtered
+  .sort((a,b)=>String(a.name).localeCompare(String(b.name),"id"))
+  .map(m=>`
+   <div class="item">
+    <div class="row">
+     <div style="min-width:0">
+      <b>${safe(m.name)}</b>
+      <div class="muted">${safe(m.category)} · Stok: ${m.stock} porsi</div>
+     </div>
+     <button class="secondary" onclick="adjustStock('${m.id}','${safe(m.name)}')">
+      Ubah stok
+     </button>
     </div>
 
-    ${categoryMenus.map(m=>`
-     <div class="item">
-      <div class="row">
-       <div style="min-width:0">
-        <b>${safe(m.name)}</b>
-        <div class="muted">Stok: ${m.stock} porsi</div>
-       </div>
-       <button class="secondary" onclick="adjustStock('${m.id}','${safe(m.name)}')">
-        Ubah stok
-       </button>
-      </div>
-
-      <button class="danger" style="width:100%;margin-top:9px"
-       onclick="deleteMenu('${m.id}','${safe(m.name)}')">
-       Hapus Menu
-      </button>
-     </div>
-    `).join("")}
+    <button class="danger" style="width:100%;margin-top:9px"
+     onclick="deleteMenu('${m.id}','${safe(m.name)}')">
+     Hapus Menu
+    </button>
    </div>
-  `;
- }).join("");
+  `).join("");
 }
 
 async function addMenu(){
@@ -775,6 +803,7 @@ async function loadStock(){
 
  renderCategoryOptions();
  renderDeleteCategoryOptions();
+ renderStockCategories();
  renderStockList();
 }
 
