@@ -40,7 +40,9 @@ label{font-size:13px;font-weight:bold}
 </style>
 </head>
 <body>
+
 <header>LAOBAN <span style="font-size:12px;font-weight:normal">| Sistem Pelayan</span></header>
+
 <main>
 
 <section id="login" class="card">
@@ -54,12 +56,17 @@ label{font-size:13px;font-weight:bold}
 </section>
 
 <section id="application" class="hidden">
+
 <div class="row card">
-<div><b id="staffName">Pelayan</b><div class="muted">Laoban Internal</div></div>
+<div>
+<b id="staffName">Pelayan</b>
+<div class="muted">Laoban Internal</div>
+</div>
 <button class="secondary" onclick="logout()">Keluar</button>
 </div>
 
 <section id="orderPage">
+
 <div class="card">
 <h2>1. Pilih Ruangan</h2>
 <div id="rooms" class="grid"></div>
@@ -85,16 +92,21 @@ label{font-size:13px;font-weight:bold}
 </div>
 <div id="orderMsg"></div>
 </div>
+
 </section>
 
 <section id="historyPage" class="hidden">
 <div class="card">
-<div class="row"><h2>Daftar Pesanan</h2><button class="secondary" onclick="loadOrders()">Muat ulang</button></div>
+<div class="row">
+<h2>Daftar Pesanan</h2>
+<button class="secondary" onclick="loadOrders()">Muat ulang</button>
+</div>
 <div id="orders"></div>
 </div>
 </section>
 
 <section id="stockPage" class="hidden">
+
 <div class="card">
 <h2>Tambah Menu Baru</h2>
 <p class="muted">Menu dan kategori baru akan langsung tersedia untuk pemesanan.</p>
@@ -114,10 +126,30 @@ label{font-size:13px;font-weight:bold}
 </div>
 
 <div class="card">
-<h2>Pengelolaan Stok</h2>
-<p class="muted">Setiap perubahan stok akan dicatat.</p>
+<h2>Hapus Kategori Event</h2>
+<p class="muted">
+Gunakan fitur ini untuk menghapus kategori promo atau event sementara.
+Semua menu aktif di dalam kategori tersebut akan dinonaktifkan.
+Riwayat pesanan tetap tersimpan.
+</p>
+
+<label>Pilih kategori event</label>
+<select id="deleteCategorySelect">
+<option value="">Pilih kategori event</option>
+</select>
+
+<button class="danger" onclick="deleteCategory()" style="width:100%">
+Hapus Kategori dan Semua Menunya
+</button>
+<div id="deleteCategoryMsg"></div>
+</div>
+
+<div class="card">
+<h2>Pengelolaan Stok dan Menu</h2>
+<p class="muted">Setiap perubahan stok akan dicatat. Menu yang dihapus tidak lagi tersedia untuk pemesanan.</p>
 <div id="stockList"></div>
 </div>
+
 </section>
 </section>
 </main>
@@ -136,32 +168,56 @@ const db=supabase.createClient(PROJECT_URL,PUBLIC_KEY);
 let user=null,profile=null,rooms=[],tables=[],menus=[];
 let room=null,table=null,category="Semua",cart={},sugarSelections={};
 
-function el(id){return document.getElementById(id)}
+const protectedCategories=[
+ "minuman dingin",
+ "minuman panas",
+ "makanan",
+ "dimsum"
+];
+
+function el(id){
+ return document.getElementById(id);
+}
 
 function safe(v){
  return String(v??"").replace(/[&<>"']/g,c=>({
-  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  "&":"&amp;",
+  "<":"&lt;",
+  ">":"&gt;",
+  '"':"&quot;",
+  "'":"&#39;"
  }[c]));
 }
 
 function message(id,text,type="notice"){
- el(id).innerHTML=text?`<div class="notice ${type}">${safe(text)}</div>`:"";
+ el(id).innerHTML=text
+  ?`<div class="notice ${type}">${safe(text)}</div>`
+  :"";
 }
 
 async function login(){
  message("loginMsg","");
+
  const {data,error}=await db.auth.signInWithPassword({
   email:el("email").value.trim(),
   password:el("password").value
  });
- if(error){message("loginMsg",error.message,"error");return}
+
+ if(error){
+  message("loginMsg",error.message,"error");
+  return;
+ }
+
  user=data.user;
  await startApp();
 }
 
 async function logout(){
  await db.auth.signOut();
- user=null;profile=null;
+
+ user=null;
+ profile=null;
+
  el("application").classList.add("hidden");
  el("navigation").classList.add("hidden");
  el("login").classList.remove("hidden");
@@ -170,7 +226,8 @@ async function logout(){
 async function startApp(){
  const {data,error}=await db.from("profiles")
   .select("id,full_name,role,active")
-  .eq("id",user.id).maybeSingle();
+  .eq("id",user.id)
+  .maybeSingle();
 
  if(error||!data||data.role!=="waiter"||!data.active){
   await db.auth.signOut();
@@ -180,9 +237,11 @@ async function startApp(){
 
  profile=data;
  el("staffName").textContent=data.full_name;
+
  el("login").classList.add("hidden");
  el("application").classList.remove("hidden");
  el("navigation").classList.remove("hidden");
+
  await loadBase();
 }
 
@@ -207,12 +266,14 @@ async function loadBase(){
  renderCategories();
  renderMenus();
  renderCategoryOptions();
+ renderDeleteCategoryOptions();
 }
 
 function renderRooms(){
  el("rooms").innerHTML=rooms.map(r=>
- `<button class="${room===r.id?"active":"secondary"}" onclick="chooseRoom('${safe(r.id)}')">
- Ruangan ${safe(r.id)}<br><small>${r.table_count} meja</small></button>`
+  `<button class="${room===r.id?"active":"secondary"}" onclick="chooseRoom('${safe(r.id)}')">
+  Ruangan ${safe(r.id)}<br><small>${r.table_count} meja</small>
+  </button>`
  ).join("");
 }
 
@@ -221,33 +282,39 @@ function chooseRoom(id){
  table=null;
  cart={};
  sugarSelections={};
+
  renderRooms();
  renderTables();
  updateCart();
+
  el("selectedTable").textContent="Belum pilih meja";
 }
 
 function renderTables(){
  const list=tables.filter(t=>t.room_id===room);
+
  el("tables").innerHTML=list.map(t=>
- `<button class="${table===t.id?"active":"secondary"}" onclick="chooseTable('${safe(t.id)}')">
- Meja ${t.table_number}</button>`
+  `<button class="${table===t.id?"active":"secondary"}" onclick="chooseTable('${safe(t.id)}')">
+  Meja ${t.table_number}
+  </button>`
  ).join("")||'<p class="muted">Pilih ruangan dahulu.</p>';
 }
 
 function chooseTable(id){
  table=id;
  renderTables();
+
  el("selectedTable").textContent="Meja "+id;
  updateCart();
 }
 
 function renderCategories(){
  const cats=["Semua",...new Set(menus.map(m=>m.category))];
+
  if(!cats.includes(category))category="Semua";
 
  el("categories").innerHTML=cats.map(c=>
- `<button class="${category===c?"active":"secondary"}" onclick="chooseCategory('${safe(c)}')">${safe(c)}</button>`
+  `<button class="${category===c?"active":"secondary"}" onclick="chooseCategory('${safe(c)}')">${safe(c)}</button>`
  ).join("");
 }
 
@@ -289,6 +356,7 @@ function renderMenus(){
      <button onclick="changeQty('${m.id}',1)" ${m.stock<=0?"disabled":""}>+</button>
     </div>
    </div>
+
    ${drink?`
     <div class="menu-sugar">
      <label>Tingkat Manis</label>
@@ -317,6 +385,7 @@ function changeQty(id,delta){
  const key=drink?cartKey(id,sugar):id;
 
  const current=cart[key]||0;
+
  const totalForMenu=Object.entries(cart)
   .filter(([k])=>k===id||k.startsWith(id+"__"))
   .reduce((sum,[k,v])=>sum+v,0);
@@ -339,6 +408,7 @@ function changeQty(id,delta){
 
 function updateCart(){
  const count=Object.values(cart).reduce((a,b)=>a+b,0);
+
  el("totalItems").textContent=count+" porsi";
  el("sendOrder").disabled=!table||count===0;
 }
@@ -374,6 +444,7 @@ async function sendOrder(){
  cart={};
  sugarSelections={};
  el("note").value="";
+
  message("orderMsg","Pesanan #"+data+" berhasil dikirim.","success");
 
  await loadBase();
@@ -385,7 +456,10 @@ function showPage(id,button){
   el(p).classList.toggle("hidden",p!==id)
  );
 
- document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
+ document.querySelectorAll("nav button").forEach(b=>
+  b.classList.remove("active")
+ );
+
  button.classList.add("active");
 
  if(id==="historyPage")loadOrders();
@@ -396,27 +470,47 @@ async function loadOrders(){
  el("orders").innerHTML="Memuat pesanan...";
 
  const {data,error}=await db.from("orders")
-  .select("*").order("created_at",{ascending:false}).limit(50);
+  .select("*")
+  .order("created_at",{ascending:false})
+  .limit(50);
 
- if(error){el("orders").textContent=error.message;return}
- if(!data.length){el("orders").textContent="Belum ada pesanan.";return}
+ if(error){
+  el("orders").textContent=error.message;
+  return;
+ }
+
+ if(!data.length){
+  el("orders").textContent="Belum ada pesanan.";
+  return;
+ }
 
  const ids=data.map(o=>o.id);
- const result=await db.from("order_items").select("*").in("order_id",ids);
 
- if(result.error){el("orders").textContent=result.error.message;return}
+ const result=await db.from("order_items")
+  .select("*")
+  .in("order_id",ids);
+
+ if(result.error){
+  el("orders").textContent=result.error.message;
+  return;
+ }
 
  const items=result.data||[];
 
  el("orders").innerHTML=data.map(o=>{
   const lines=items.filter(i=>i.order_id===o.id);
 
-  return `<div class="item">
+  return `
+  <div class="item">
    <div class="row">
     <b>Pesanan #${o.id}</b>
     <span class="badge">${safe(o.status)}</span>
    </div>
-   <p class="muted">Meja ${safe(o.table_id)} · ${new Date(o.created_at).toLocaleString("id-ID")}</p>
+
+   <p class="muted">
+    Meja ${safe(o.table_id)} ·
+    ${new Date(o.created_at).toLocaleString("id-ID")}
+   </p>
 
    ${lines.map(i=>`
     <div style="margin:6px 0">
@@ -440,7 +534,8 @@ async function updateStatus(id,status){
  if(!confirm("Ubah status pesanan #"+id+" menjadi "+status+"?"))return;
 
  const {error}=await db.rpc("update_order_status",{
-  p_order_id:id,p_status:status
+  p_order_id:id,
+  p_status:status
  });
 
  if(error)alert(error.message);
@@ -450,7 +545,9 @@ async function updateStatus(id,status){
 async function cancelOrder(id){
  if(!confirm("Batalkan pesanan #"+id+"? Stok akan dikembalikan."))return;
 
- const {error}=await db.rpc("cancel_order",{p_order_id:id});
+ const {error}=await db.rpc("cancel_order",{
+  p_order_id:id
+ });
 
  if(error)alert(error.message);
  else loadOrders();
@@ -462,6 +559,18 @@ function renderCategoryOptions(){
  el("categoryOptions").innerHTML=cats.map(c=>
   `<option value="${safe(c)}"></option>`
  ).join("");
+}
+
+function renderDeleteCategoryOptions(){
+ const select=el("deleteCategorySelect");
+
+ const cats=[...new Set(menus.map(m=>m.category))]
+  .filter(c=>!protectedCategories.includes(String(c).trim().toLowerCase()));
+
+ select.innerHTML='<option value="">Pilih kategori event</option>'+
+  cats.map(c=>
+   `<option value="${safe(c)}">${safe(c)}</option>`
+  ).join("");
 }
 
 async function addMenu(){
@@ -504,7 +613,7 @@ async function addMenu(){
  el("newMenuCategory").value="";
  el("newMenuStock").value="";
 
- message("addMenuMsg","Menu berhasil ditambahkan. ID: "+data,"success");
+ message("addMenuMsg","Menu berhasil ditambahkan.","success");
 
  await loadBase();
  await loadStock();
@@ -514,26 +623,46 @@ async function loadStock(){
  el("stockList").innerHTML="Memuat stok...";
 
  const {data,error}=await db.from("menu_items")
-  .select("*").eq("active",true).order("category").order("name");
+  .select("*")
+  .eq("active",true)
+  .order("category")
+  .order("name");
 
- if(error){el("stockList").textContent=error.message;return}
+ if(error){
+  el("stockList").textContent=error.message;
+  return;
+ }
 
  menus=data||[];
+
  renderCategoryOptions();
+ renderDeleteCategoryOptions();
 
  el("stockList").innerHTML=menus.map(m=>`
-  <div class="item row">
-   <div>
-    <b>${safe(m.name)}</b>
-    <div class="muted">${safe(m.category)} · ${m.stock} porsi</div>
+  <div class="item">
+   <div class="row">
+    <div>
+     <b>${safe(m.name)}</b>
+     <div class="muted">${safe(m.category)} · ${m.stock} porsi</div>
+    </div>
+    <button class="secondary" onclick="adjustStock('${m.id}','${safe(m.name)}')">
+     Ubah stok
+    </button>
    </div>
-   <button class="secondary" onclick="adjustStock('${m.id}','${safe(m.name)}')">Ubah stok</button>
+
+   <button class="danger" style="width:100%;margin-top:9px"
+    onclick="deleteMenu('${m.id}','${safe(m.name)}')">
+    Hapus Menu
+   </button>
   </div>
  `).join("")||'<p class="muted">Belum ada menu.</p>';
 }
 
 async function adjustStock(id,name){
- const raw=prompt("Perubahan stok "+name+". Gunakan angka positif untuk menambah, negatif untuk mengurangi.");
+ const raw=prompt(
+  "Perubahan stok "+name+
+  ". Gunakan angka positif untuk menambah, negatif untuk mengurangi."
+ );
 
  if(raw===null)return;
 
@@ -557,12 +686,95 @@ async function adjustStock(id,name){
   p_reason:reason.trim()
  });
 
- if(error)alert(error.message);
- else{
+ if(error){
+  alert(error.message);
+ }else{
   alert("Stok berhasil diubah.");
   await loadStock();
   await loadBase();
  }
+}
+
+async function deleteMenu(id,name){
+ if(!confirm(
+  "Hapus menu "+name+
+  " dari daftar menu aktif?\n\nRiwayat pesanan lama tetap tersimpan."
+ ))return;
+
+ const {error}=await db.rpc("delete_menu",{
+  p_menu_id:id
+ });
+
+ if(error){
+  alert("Gagal menghapus menu: "+error.message);
+  return;
+ }
+
+ alert("Menu berhasil dinonaktifkan.");
+
+ await loadBase();
+ await loadStock();
+}
+
+async function deleteCategory(){
+ const select=el("deleteCategorySelect");
+ const cat=select.value;
+
+ message("deleteCategoryMsg","");
+
+ if(!cat){
+  message("deleteCategoryMsg","Pilih kategori terlebih dahulu.","error");
+  return;
+ }
+
+ if(protectedCategories.includes(cat.trim().toLowerCase())){
+  message("deleteCategoryMsg","Kategori permanen tidak boleh dihapus.","error");
+  return;
+ }
+
+ const count=menus.filter(m=>m.category===cat).length;
+
+ if(!count){
+  message("deleteCategoryMsg","Tidak ada menu aktif dalam kategori ini.","error");
+  return;
+ }
+
+ if(!confirm(
+  "PERINGATAN!\n\n"+
+  "Kategori: "+cat+
+  "\nJumlah menu: "+count+
+  "\n\nSemua menu dalam kategori ini akan dinonaktifkan."+
+  "\nRiwayat pesanan lama tetap tersimpan."+
+  "\n\nLanjutkan?"
+ ))return;
+
+ const button=document.querySelector(
+  'button[onclick="deleteCategory()"]'
+ );
+
+ button.disabled=true;
+ button.textContent="Menghapus...";
+
+ const {data,error}=await db.rpc("delete_category",{
+  p_category:cat
+ });
+
+ button.disabled=false;
+ button.textContent="Hapus Kategori dan Semua Menunya";
+
+ if(error){
+  message("deleteCategoryMsg","Gagal menghapus kategori: "+error.message,"error");
+  return;
+ }
+
+ message(
+  "deleteCategoryMsg",
+  "Kategori berhasil dihapus. "+data+" menu telah dinonaktifkan.",
+  "success"
+ );
+
+ await loadBase();
+ await loadStock();
 }
 
 async function restoreSession(){
