@@ -26,7 +26,7 @@ button:disabled{opacity:.4}
 .tabs{display:flex;gap:7px;overflow:auto;margin-bottom:10px}
 .tabs button{white-space:nowrap}
 .active{background:#f3dfdc;color:#8e2923;border:1px solid #c77b72}
-.badge{font-size:12px;background:#eee;padding:5px 8px;border-radius:20px}
+.badge{font-size:12px;background:#eee;padding:5px 8px;border-radius:20px;display:inline-block;margin:2px}
 .notice{padding:10px;border-radius:8px;background:#f9edda;margin:10px 0;font-size:13px}
 .error{background:#f8e2df;color:#8e2923}
 .success{background:#e2f3e9;color:#236642}
@@ -35,7 +35,7 @@ nav button{flex:1;max-width:180px;background:white;color:#555;font-size:12px}
 nav button.active{background:#f3dfdc;color:#8e2923}
 .hidden{display:none!important}
 label{font-size:13px;font-weight:bold}
-.menu-sugar{margin-top:10px;padding-top:8px;border-top:1px solid #eee}
+.menu-sugar,.menu-egg{margin-top:10px;padding-top:8px;border-top:1px solid #eee}
 @media(min-width:600px){.grid{grid-template-columns:repeat(4,1fr)}}
 </style>
 </head>
@@ -166,13 +166,28 @@ const PUBLIC_KEY="sb_publishable_eql4V3psPuJ50bY6SBADxw_fngIM6Gz";
 const db=supabase.createClient(PROJECT_URL,PUBLIC_KEY);
 
 let user=null,profile=null,rooms=[],tables=[],menus=[];
-let room=null,table=null,category="Semua",cart={},sugarSelections={};
+let room=null,table=null,category="Semua",cart={};
+let sugarSelections={},eggSelections={};
 
 const protectedCategories=[
  "minuman dingin",
  "minuman panas",
  "makanan",
  "dimsum"
+];
+
+const eggMenuNames=[
+ "nasi telur pontianak",
+ "telur kampung",
+ "nasi sambal matah",
+ "nasi ayam salted",
+ "nasi goreng uncle"
+];
+
+const eggOptions=[
+ "Setengah matang",
+ "3/4 matang",
+ "Matang"
 ];
 
 function el(id){
@@ -282,9 +297,11 @@ function chooseRoom(id){
  table=null;
  cart={};
  sugarSelections={};
+ eggSelections={};
 
  renderRooms();
  renderTables();
+ renderMenus();
  updateCart();
 
  el("selectedTable").textContent="Belum pilih meja";
@@ -328,8 +345,24 @@ function isDrink(m){
  return String(m.category||"").toLowerCase().startsWith("minuman");
 }
 
-function cartKey(id,sugar){
- return id+"__"+sugar;
+function hasEggOptions(m){
+ return eggMenuNames.includes(String(m.name||"").trim().toLowerCase());
+}
+
+/* Setiap kombinasi menu dan pilihan dibuat sebagai item keranjang tersendiri */
+function cartKey(id,sugar,egg){
+ return JSON.stringify([id,sugar||"",egg||""]);
+}
+
+function parseCartKey(key){
+ try{
+  const parsed=JSON.parse(key);
+  if(Array.isArray(parsed))return parsed;
+ }catch(e){}
+
+ /* Kompatibilitas dengan format keranjang versi sebelumnya */
+ const parts=String(key).split("__");
+ return [parts[0],parts.length>1?parts.slice(1).join("__"):"",""];
 }
 
 function renderMenus(){
@@ -339,9 +372,22 @@ function renderMenus(){
 
  el("menus").innerHTML=list.map(m=>{
   const drink=isDrink(m);
+  const egg=hasEggOptions(m);
+
   const sugar=sugarSelections[m.id]||"Normal Sugar";
-  const key=drink?cartKey(m.id,sugar):m.id;
+  const doneness=eggSelections[m.id]||"Matang";
+
+  const key=cartKey(
+   m.id,
+   drink?sugar:"",
+   egg?doneness:""
+  );
+
   const qty=cart[key]||0;
+
+  const totalForMenu=Object.entries(cart)
+   .filter(([k])=>parseCartKey(k)[0]===m.id)
+   .reduce((sum,[k,v])=>sum+v,0);
 
   return `
   <div class="item">
@@ -353,7 +399,7 @@ function renderMenus(){
     <div class="row">
      <button class="secondary" onclick="changeQty('${m.id}',-1)" ${qty<=0?"disabled":""}>−</button>
      <b>${qty}</b>
-     <button onclick="changeQty('${m.id}',1)" ${m.stock<=0?"disabled":""}>+</button>
+     <button onclick="changeQty('${m.id}',1)" ${m.stock<=totalForMenu?"disabled":""}>+</button>
     </div>
    </div>
 
@@ -367,6 +413,17 @@ function renderMenus(){
      </select>
     </div>
    `:""}
+
+   ${egg?`
+    <div class="menu-egg">
+     <label>Tingkat Kematangan Telur</label>
+     <select onchange="chooseEgg('${m.id}',this.value)">
+      ${eggOptions.map(option=>
+       `<option value="${safe(option)}" ${doneness===option?"selected":""}>${safe(option)}</option>`
+      ).join("")}
+     </select>
+    </div>
+   `:""}
   </div>`;
  }).join("")||'<p class="muted">Tidak ada menu aktif.</p>';
 }
@@ -376,18 +433,26 @@ function chooseSugar(id,value){
  renderMenus();
 }
 
+function chooseEgg(id,value){
+ eggSelections[id]=value;
+ renderMenus();
+}
+
 function changeQty(id,delta){
  const m=menus.find(x=>x.id===id);
  if(!m)return;
 
  const drink=isDrink(m);
- const sugar=sugarSelections[id]||"Normal Sugar";
- const key=drink?cartKey(id,sugar):id;
+ const egg=hasEggOptions(m);
 
+ const sugar=drink?(sugarSelections[id]||"Normal Sugar"):"";
+ const doneness=egg?(eggSelections[id]||"Matang"):"";
+
+ const key=cartKey(id,sugar,doneness);
  const current=cart[key]||0;
 
  const totalForMenu=Object.entries(cart)
-  .filter(([k])=>k===id||k.startsWith(id+"__"))
+  .filter(([k])=>parseCartKey(k)[0]===id)
   .reduce((sum,[k,v])=>sum+v,0);
 
  const next=current+delta;
@@ -415,13 +480,11 @@ function updateCart(){
 
 async function sendOrder(){
  const items=Object.entries(cart).map(([key,quantity])=>{
-  const parts=key.split("__");
-  const menu_id=parts[0];
+  const [menu_id,sugar,egg]=parseCartKey(key);
   const item={menu_id,quantity};
 
-  if(parts.length>1){
-   item.sugar_level=parts.slice(1).join("__");
-  }
+  if(sugar)item.sugar_level=sugar;
+  if(egg)item.egg_doneness=egg;
 
   return item;
  });
@@ -437,12 +500,13 @@ async function sendOrder(){
 
  if(error){
   message("orderMsg",error.message,"error");
-  el("sendOrder").disabled=false;
+  updateCart();
   return;
  }
 
  cart={};
  sugarSelections={};
+ eggSelections={};
  el("note").value="";
 
  message("orderMsg","Pesanan #"+data+" berhasil dikirim.","success");
@@ -513,9 +577,12 @@ async function loadOrders(){
    </p>
 
    ${lines.map(i=>`
-    <div style="margin:6px 0">
-     ${safe(i.menu_name)} × ${i.quantity}
-     ${i.sugar_level?`<span class="badge">${safe(i.sugar_level)}</span>`:""}
+    <div style="margin:8px 0">
+     <b>${safe(i.menu_name)} × ${i.quantity}</b>
+     <div>
+      ${i.sugar_level?`<span class="badge">${safe(i.sugar_level)}</span>`:""}
+      ${i.egg_doneness?`<span class="badge">Telur: ${safe(i.egg_doneness)}</span>`:""}
+     </div>
     </div>
    `).join("")}
 
