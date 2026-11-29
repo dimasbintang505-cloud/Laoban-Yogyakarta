@@ -36,6 +36,12 @@ nav button.active{background:#f3dfdc;color:#8e2923}
 .hidden{display:none!important}
 label{font-size:13px;font-weight:bold}
 .menu-sugar,.menu-egg{margin-top:10px;padding-top:8px;border-top:1px solid #eee}
+.stock-category{margin-top:18px}
+.stock-category:first-child{margin-top:0}
+.stock-category-title{font-size:16px;padding:11px 12px;background:#f5f3ef;border-radius:9px;margin-bottom:9px}
+.search-box{position:relative}
+.search-box input{padding-left:40px}
+.search-icon{position:absolute;left:13px;top:17px;color:#888;font-size:17px}
 @media(min-width:600px){.grid{grid-template-columns:repeat(4,1fr)}}
 </style>
 </head>
@@ -145,8 +151,23 @@ Hapus Kategori dan Semua Menunya
 </div>
 
 <div class="card">
+<div class="row">
 <h2>Pengelolaan Stok dan Menu</h2>
-<p class="muted">Setiap perubahan stok akan dicatat. Menu yang dihapus tidak lagi tersedia untuk pemesanan.</p>
+<span id="stockMenuCount" class="badge">0 menu</span>
+</div>
+
+<p class="muted">Menu sekarang dikelompokkan berdasarkan kategori. Gunakan pencarian untuk menemukan menu dengan cepat.</p>
+
+<div class="search-box">
+<span class="search-icon">⌕</span>
+<input
+ id="stockSearch"
+ type="search"
+ placeholder="Cari nama menu atau kategori..."
+ oninput="renderStockList()"
+>
+</div>
+
 <div id="stockList"></div>
 </div>
 
@@ -349,7 +370,6 @@ function hasEggOptions(m){
  return eggMenuNames.includes(String(m.name||"").trim().toLowerCase());
 }
 
-/* Setiap kombinasi menu dan pilihan dibuat sebagai item keranjang tersendiri */
 function cartKey(id,sugar,egg){
  return JSON.stringify([id,sugar||"",egg||""]);
 }
@@ -360,7 +380,6 @@ function parseCartKey(key){
   if(Array.isArray(parsed))return parsed;
  }catch(e){}
 
- /* Kompatibilitas dengan format keranjang versi sebelumnya */
  const parts=String(key).split("__");
  return [parts[0],parts.length>1?parts.slice(1).join("__"):"",""];
 }
@@ -377,12 +396,7 @@ function renderMenus(){
   const sugar=sugarSelections[m.id]||"Normal Sugar";
   const doneness=eggSelections[m.id]||"Matang";
 
-  const key=cartKey(
-   m.id,
-   drink?sugar:"",
-   egg?doneness:""
-  );
-
+  const key=cartKey(m.id,drink?sugar:"",egg?doneness:"");
   const qty=cart[key]||0;
 
   const totalForMenu=Object.entries(cart)
@@ -640,6 +654,63 @@ function renderDeleteCategoryOptions(){
   ).join("");
 }
 
+/* Pengelolaan stok ditampilkan per kategori */
+function renderStockList(){
+ const search=el("stockSearch").value.trim().toLowerCase();
+
+ const filtered=menus.filter(m=>{
+  const name=String(m.name||"").toLowerCase();
+  const cat=String(m.category||"").toLowerCase();
+
+  return !search||name.includes(search)||cat.includes(search);
+ });
+
+ el("stockMenuCount").textContent=filtered.length+" menu";
+
+ if(!filtered.length){
+  el("stockList").innerHTML=
+   '<p class="muted">Menu tidak ditemukan. Coba kata pencarian lain.</p>';
+  return;
+ }
+
+ const categories=[...new Set(filtered.map(m=>m.category))]
+  .sort((a,b)=>String(a).localeCompare(String(b),"id"));
+
+ el("stockList").innerHTML=categories.map(cat=>{
+  const categoryMenus=filtered
+   .filter(m=>m.category===cat)
+   .sort((a,b)=>String(a.name).localeCompare(String(b.name),"id"));
+
+  return `
+   <div class="stock-category">
+    <div class="row stock-category-title">
+     <b>${safe(cat)}</b>
+     <span class="badge">${categoryMenus.length} menu</span>
+    </div>
+
+    ${categoryMenus.map(m=>`
+     <div class="item">
+      <div class="row">
+       <div style="min-width:0">
+        <b>${safe(m.name)}</b>
+        <div class="muted">Stok: ${m.stock} porsi</div>
+       </div>
+       <button class="secondary" onclick="adjustStock('${m.id}','${safe(m.name)}')">
+        Ubah stok
+       </button>
+      </div>
+
+      <button class="danger" style="width:100%;margin-top:9px"
+       onclick="deleteMenu('${m.id}','${safe(m.name)}')">
+       Hapus Menu
+      </button>
+     </div>
+    `).join("")}
+   </div>
+  `;
+ }).join("");
+}
+
 async function addMenu(){
  const name=el("newMenuName").value.trim();
  const cat=el("newMenuCategory").value.trim();
@@ -704,25 +775,7 @@ async function loadStock(){
 
  renderCategoryOptions();
  renderDeleteCategoryOptions();
-
- el("stockList").innerHTML=menus.map(m=>`
-  <div class="item">
-   <div class="row">
-    <div>
-     <b>${safe(m.name)}</b>
-     <div class="muted">${safe(m.category)} · ${m.stock} porsi</div>
-    </div>
-    <button class="secondary" onclick="adjustStock('${m.id}','${safe(m.name)}')">
-     Ubah stok
-    </button>
-   </div>
-
-   <button class="danger" style="width:100%;margin-top:9px"
-    onclick="deleteMenu('${m.id}','${safe(m.name)}')">
-    Hapus Menu
-   </button>
-  </div>
- `).join("")||'<p class="muted">Belum ada menu.</p>';
+ renderStockList();
 }
 
 async function adjustStock(id,name){
