@@ -35,11 +35,18 @@ nav button{flex:1;max-width:180px;background:white;color:#555;font-size:12px}
 nav button.active{background:#f3dfdc;color:#8e2923}
 .hidden{display:none!important}
 label{font-size:13px;font-weight:bold}
-.menu-sugar,.menu-egg{margin-top:10px;padding-top:8px;border-top:1px solid #eee}
+.menu-sugar,.menu-egg,.menu-water,.menu-spice{margin-top:10px;padding-top:8px;border-top:1px solid #eee}
 .search-box{position:relative}
 .search-box input{padding-left:40px}
 .search-icon{position:absolute;left:13px;top:17px;color:#888;font-size:17px;pointer-events:none}
 .stock-category-title{font-size:16px;padding:11px 12px;background:#f5f3ef;border-radius:9px;margin:12px 0 9px}
+.cart-item{border:1px solid #e8e3dc;border-radius:10px;padding:12px;margin:9px 0}
+.cart-item-options{margin:6px 0}
+.cart-actions{display:flex;align-items:center;gap:6px}
+.cart-actions button{min-width:38px}
+.cart-remove{background:#f8e2df;color:#8e2923;padding:9px 11px}
+.review-title{margin-bottom:8px}
+.empty-cart{padding:15px;text-align:center;background:#f5f3ef;border-radius:9px;color:#777;font-size:13px}
 @media(min-width:600px){.grid{grid-template-columns:repeat(4,1fr)}}
 </style>
 </head>
@@ -89,24 +96,30 @@ label{font-size:13px;font-weight:bold}
 
 <div class="search-box">
 <span class="search-icon">⌕</span>
-<input
- id="menuSearch"
- type="search"
+<input id="menuSearch" type="search"
  placeholder="Cari nama menu atau kategori..."
- oninput="renderMenus()"
->
+ oninput="renderMenus()">
 </div>
 
 <div id="categories" class="tabs"></div>
 <div id="menus"></div>
+</div>
+
+<div class="card">
+<h2 class="review-title">4. Periksa Pesanan</h2>
+<p class="muted">Periksa kembali menu, jumlah porsi, dan pilihan tambahan sebelum mengirim pesanan.</p>
+<div id="cartReview"></div>
+<div class="row" style="margin-top:12px">
+<b id="totalItems">0 porsi</b>
+<span id="cartMenuCount" class="muted">0 jenis menu</span>
+</div>
 
 <label>Catatan pesanan</label>
 <textarea id="note" placeholder="Catatan khusus pelanggan"></textarea>
 
-<div class="row">
-<b id="totalItems">0 porsi</b>
-<button id="sendOrder" onclick="sendOrder()" disabled>Kirim Pesanan</button>
-</div>
+<button id="sendOrder" onclick="sendOrder()" disabled style="width:100%">
+Kirim Pesanan
+</button>
 <div id="orderMsg"></div>
 </div>
 
@@ -118,6 +131,10 @@ label{font-size:13px;font-weight:bold}
 <h2>Daftar Pesanan</h2>
 <button class="secondary" onclick="loadOrders()">Muat ulang</button>
 </div>
+<p class="muted">Pesanan yang sudah diarsipkan tidak ditampilkan di daftar aktif.</p>
+<button class="danger" onclick="archiveAllOrders()" style="width:100%;margin-bottom:12px">
+Bersihkan Semua Daftar Pesanan
+</button>
 <div id="orders"></div>
 </div>
 </section>
@@ -171,12 +188,9 @@ Hapus Kategori dan Semua Menunya
 
 <div class="search-box">
 <span class="search-icon">⌕</span>
-<input
- id="stockSearch"
- type="search"
+<input id="stockSearch" type="search"
  placeholder="Cari nama menu atau kategori..."
- oninput="renderStockList()"
->
+ oninput="renderStockList()">
 </div>
 
 <div id="stockCategories" class="tabs"></div>
@@ -200,7 +214,7 @@ const db=supabase.createClient(PROJECT_URL,PUBLIC_KEY);
 
 let user=null,profile=null,rooms=[],tables=[],menus=[];
 let room=null,table=null,category="Semua",stockCategory="Semua",cart={};
-let sugarSelections={},eggSelections={};
+let sugarSelections={},eggSelections={},waterSelections={},spiceSelections={};
 
 const protectedCategories=[
  "minuman dingin",
@@ -217,10 +231,21 @@ const eggMenuNames=[
  "nasi goreng uncle"
 ];
 
+const spiceMenuNames=[
+ "nasi goreng uncle",
+ "nasi goreng jasio"
+];
+
 const eggOptions=[
  "Setengah matang",
  "3/4 matang",
  "Matang"
+];
+
+const spiceOptions=[
+ "Tidak Pedas",
+ "Pedas Sedang",
+ "Pedas"
 ];
 
 function el(id){
@@ -265,6 +290,9 @@ async function logout(){
 
  user=null;
  profile=null;
+ room=null;
+ table=null;
+ cart={};
 
  el("application").classList.add("hidden");
  el("navigation").classList.add("hidden");
@@ -315,6 +343,9 @@ async function loadBase(){
  renderMenus();
  renderCategoryOptions();
  renderDeleteCategoryOptions();
+ renderStockCategories();
+ renderCartReview();
+ updateCart();
 }
 
 function renderRooms(){
@@ -326,11 +357,17 @@ function renderRooms(){
 }
 
 function chooseRoom(id){
+ if(room!==id&&Object.keys(cart).length>0){
+  if(!confirm("Mengganti ruangan akan mengosongkan keranjang pesanan saat ini. Lanjutkan?"))return;
+ }
+
  room=id;
  table=null;
  cart={};
  sugarSelections={};
  eggSelections={};
+ waterSelections={};
+ spiceSelections={};
 
  renderRooms();
  renderTables();
@@ -338,6 +375,7 @@ function chooseRoom(id){
  updateCart();
 
  el("selectedTable").textContent="Belum pilih meja";
+ message("orderMsg","");
 }
 
 function renderTables(){
@@ -351,9 +389,19 @@ function renderTables(){
 }
 
 function chooseTable(id){
+ if(table!==id&&Object.keys(cart).length>0){
+  if(!confirm("Mengganti meja akan mengosongkan keranjang pesanan saat ini. Lanjutkan?"))return;
+  cart={};
+  sugarSelections={};
+  eggSelections={};
+  waterSelections={};
+  spiceSelections={};
+  updateCart();
+  renderMenus();
+ }
+
  table=id;
  renderTables();
-
  el("selectedTable").textContent="Meja "+id;
  updateCart();
 }
@@ -378,22 +426,50 @@ function isDrink(m){
  return String(m.category||"").toLowerCase().startsWith("minuman");
 }
 
+function isMineralWater(m){
+ return String(m.name||"").toLowerCase().includes("air mineral");
+}
+
 function hasEggOptions(m){
  return eggMenuNames.includes(String(m.name||"").trim().toLowerCase());
 }
 
-function cartKey(id,sugar,egg){
- return JSON.stringify([id,sugar||"",egg||""]);
+function hasSpiceOptions(m){
+ return spiceMenuNames.includes(String(m.name||"").trim().toLowerCase());
+}
+
+function cartKey(id,sugar,egg,water,spice){
+ return JSON.stringify([
+  id,
+  sugar||"",
+  egg||"",
+  water||"",
+  spice||""
+ ]);
 }
 
 function parseCartKey(key){
  try{
   const parsed=JSON.parse(key);
-  if(Array.isArray(parsed))return parsed;
+  if(Array.isArray(parsed)){
+   return [
+    parsed[0],
+    parsed[1]||"",
+    parsed[2]||"",
+    parsed[3]||"",
+    parsed[4]||""
+   ];
+  }
  }catch(e){}
 
  const parts=String(key).split("__");
- return [parts[0],parts.length>1?parts.slice(1).join("__"):"",""];
+ return [
+  parts[0],
+  parts.length>1?parts.slice(1).join("__"):"",
+  "",
+  "",
+  ""
+ ];
 }
 
 function renderMenus(){
@@ -411,13 +487,24 @@ function renderMenus(){
  }
 
  el("menus").innerHTML=list.map(m=>{
-  const drink=isDrink(m);
+  const water=isMineralWater(m);
+  const drink=isDrink(m)&&!water;
   const egg=hasEggOptions(m);
+  const spice=hasSpiceOptions(m);
 
   const sugar=sugarSelections[m.id]||"Normal Sugar";
   const doneness=eggSelections[m.id]||"Matang";
+  const waterTemp=waterSelections[m.id]||"Biasa";
+  const spiceLevel=spiceSelections[m.id]||"Tidak Pedas";
 
-  const key=cartKey(m.id,drink?sugar:"",egg?doneness:"");
+  const key=cartKey(
+   m.id,
+   drink?sugar:"",
+   egg?doneness:"",
+   water?waterTemp:"",
+   spice?spiceLevel:""
+  );
+
   const qty=cart[key]||0;
 
   const totalForMenu=Object.entries(cart)
@@ -432,16 +519,26 @@ function renderMenus(){
      <div class="muted">${safe(m.category)} · Stok ${m.stock}</div>
     </div>
     <div class="row">
-     <button class="secondary" onclick="changeQty('${m.id}',-1)" ${qty<=0?"disabled":""}>−</button>
+     <button class="secondary" onclick="changeQty('${safe(m.id)}',-1)" ${qty<=0?"disabled":""}>−</button>
      <b>${qty}</b>
-     <button onclick="changeQty('${m.id}',1)" ${m.stock<=totalForMenu?"disabled":""}>+</button>
+     <button onclick="changeQty('${safe(m.id)}',1)" ${m.stock<=totalForMenu?"disabled":""}>+</button>
     </div>
    </div>
+
+   ${water?`
+    <div class="menu-water">
+     <label>Suhu Air Mineral</label>
+     <select onchange="chooseWater('${safe(m.id)}',this.value)">
+      <option value="Dingin" ${waterTemp==="Dingin"?"selected":""}>Dingin</option>
+      <option value="Biasa" ${waterTemp==="Biasa"?"selected":""}>Biasa</option>
+     </select>
+    </div>
+   `:""}
 
    ${drink?`
     <div class="menu-sugar">
      <label>Tingkat Manis</label>
-     <select onchange="chooseSugar('${m.id}',this.value)">
+     <select onchange="chooseSugar('${safe(m.id)}',this.value)">
       <option value="Normal Sugar" ${sugar==="Normal Sugar"?"selected":""}>Normal Sugar</option>
       <option value="Less Sugar" ${sugar==="Less Sugar"?"selected":""}>Less Sugar</option>
       <option value="No Sugar" ${sugar==="No Sugar"?"selected":""}>No Sugar</option>
@@ -452,9 +549,20 @@ function renderMenus(){
    ${egg?`
     <div class="menu-egg">
      <label>Tingkat Kematangan Telur</label>
-     <select onchange="chooseEgg('${m.id}',this.value)">
+     <select onchange="chooseEgg('${safe(m.id)}',this.value)">
       ${eggOptions.map(option=>
        `<option value="${safe(option)}" ${doneness===option?"selected":""}>${safe(option)}</option>`
+      ).join("")}
+     </select>
+    </div>
+   `:""}
+
+   ${spice?`
+    <div class="menu-spice">
+     <label>Tingkat Pedas</label>
+     <select onchange="chooseSpice('${safe(m.id)}',this.value)">
+      ${spiceOptions.map(option=>
+       `<option value="${safe(option)}" ${spiceLevel===option?"selected":""}>${safe(option)}</option>`
       ).join("")}
      </select>
     </div>
@@ -473,17 +581,36 @@ function chooseEgg(id,value){
  renderMenus();
 }
 
+function chooseWater(id,value){
+ waterSelections[id]=value;
+ renderMenus();
+}
+
+function chooseSpice(id,value){
+ spiceSelections[id]=value;
+ renderMenus();
+}
+
+function getMenuCartKey(m){
+ const water=isMineralWater(m);
+ const drink=isDrink(m)&&!water;
+ const egg=hasEggOptions(m);
+ const spice=hasSpiceOptions(m);
+
+ return cartKey(
+  m.id,
+  drink?(sugarSelections[m.id]||"Normal Sugar"):"",
+  egg?(eggSelections[m.id]||"Matang"):"",
+  water?(waterSelections[m.id]||"Biasa"):"",
+  spice?(spiceSelections[m.id]||"Tidak Pedas"):""
+ );
+}
+
 function changeQty(id,delta){
  const m=menus.find(x=>x.id===id);
  if(!m)return;
 
- const drink=isDrink(m);
- const egg=hasEggOptions(m);
-
- const sugar=drink?(sugarSelections[id]||"Normal Sugar"):"";
- const doneness=egg?(eggSelections[id]||"Matang"):"";
-
- const key=cartKey(id,sugar,doneness);
+ const key=getMenuCartKey(m);
  const current=cart[key]||0;
 
  const totalForMenu=Object.entries(cart)
@@ -506,25 +633,131 @@ function changeQty(id,delta){
  updateCart();
 }
 
+function changeCartQty(key,delta){
+ const parsed=parseCartKey(key);
+ const id=parsed[0];
+ const m=menus.find(x=>x.id===id);
+
+ if(!m){
+  alert("Menu tidak ditemukan. Muat ulang halaman.");
+  return;
+ }
+
+ const current=cart[key]||0;
+ const next=current+delta;
+
+ const totalForMenu=Object.entries(cart)
+  .filter(([k])=>parseCartKey(k)[0]===id)
+  .reduce((sum,[k,v])=>sum+v,0);
+
+ if(next<0)return;
+
+ if(delta>0&&totalForMenu>=m.stock){
+  alert("Stok "+m.name+" tidak mencukupi.");
+  return;
+ }
+
+ if(next===0)delete cart[key];
+ else cart[key]=next;
+
+ renderMenus();
+ updateCart();
+}
+
+function removeCartItem(key){
+ if(!cart[key])return;
+
+ const parsed=parseCartKey(key);
+ const m=menus.find(x=>x.id===parsed[0]);
+ const name=m?.name||"Menu ini";
+
+ if(!confirm("Hapus "+name+" dari keranjang pesanan?"))return;
+
+ delete cart[key];
+ renderMenus();
+ updateCart();
+}
+
+function renderCartReview(){
+ const entries=Object.entries(cart).filter(([,qty])=>qty>0);
+
+ if(!entries.length){
+  el("cartReview").innerHTML=
+   '<div class="empty-cart">Belum ada menu yang dipilih.</div>';
+  return;
+ }
+
+ el("cartReview").innerHTML=entries.map(([key,quantity])=>{
+  const [id,sugar,egg,water,spice]=parseCartKey(key);
+  const m=menus.find(x=>x.id===id);
+  const name=m?.name||"Menu tidak ditemukan";
+
+  const options=[
+   sugar?`<span class="badge">${safe(sugar)}</span>`:"",
+   egg?`<span class="badge">Telur: ${safe(egg)}</span>`:"",
+   water?`<span class="badge">Suhu: ${safe(water)}</span>`:"",
+   spice?`<span class="badge">Pedas: ${safe(spice)}</span>`:""
+  ].filter(Boolean).join("");
+
+  return `
+   <div class="cart-item">
+    <div class="row">
+     <b>${safe(name)}</b>
+     <button class="cart-remove" onclick="removeCartItem('${safe(key)}')">Hapus</button>
+    </div>
+    <div class="cart-item-options">${options||'<span class="muted">Tidak ada pilihan tambahan</span>'}</div>
+    <div class="row">
+     <span class="muted">Jumlah porsi</span>
+     <div class="cart-actions">
+      <button class="secondary" onclick="changeCartQty('${safe(key)}',-1)">−</button>
+      <b>${quantity}</b>
+      <button onclick="changeCartQty('${safe(key)}',1)" ${m&&quantity>=m.stock?"disabled":""}>+</button>
+     </div>
+    </div>
+   </div>
+  `;
+ }).join("");
+}
+
 function updateCart(){
- const count=Object.values(cart).reduce((a,b)=>a+b,0);
+ const entries=Object.entries(cart).filter(([,qty])=>qty>0);
+ const count=entries.reduce((sum,[,qty])=>sum+qty,0);
 
  el("totalItems").textContent=count+" porsi";
+ el("cartMenuCount").textContent=entries.length+" jenis menu";
  el("sendOrder").disabled=!table||count===0;
+
+ renderCartReview();
 }
 
 async function sendOrder(){
- const items=Object.entries(cart).map(([key,quantity])=>{
-  const [menu_id,sugar,egg]=parseCartKey(key);
+ if(!table){
+  message("orderMsg","Pilih meja terlebih dahulu.","error");
+  return;
+ }
+
+ const entries=Object.entries(cart).filter(([,qty])=>qty>0);
+
+ if(!entries.length){
+  message("orderMsg","Keranjang masih kosong.","error");
+  return;
+ }
+
+ const items=entries.map(([key,quantity])=>{
+  const [menu_id,sugar,egg,water,spice]=parseCartKey(key);
   const item={menu_id,quantity};
 
   if(sugar)item.sugar_level=sugar;
   if(egg)item.egg_doneness=egg;
+  if(water)item.water_temperature=water;
+  if(spice)item.spice_level=spice;
 
   return item;
  });
 
- el("sendOrder").disabled=true;
+ const button=el("sendOrder");
+ button.disabled=true;
+ button.textContent="Mengirim...";
  message("orderMsg","Mengirim pesanan...");
 
  const {data,error}=await db.rpc("create_order",{
@@ -532,6 +765,8 @@ async function sendOrder(){
   p_items:items,
   p_note:el("note").value.trim()
  });
+
+ button.textContent="Kirim Pesanan";
 
  if(error){
   message("orderMsg",error.message,"error");
@@ -542,6 +777,8 @@ async function sendOrder(){
  cart={};
  sugarSelections={};
  eggSelections={};
+ waterSelections={};
+ spiceSelections={};
  el("note").value="";
 
  message("orderMsg","Pesanan #"+data+" berhasil dikirim.","success");
@@ -570,6 +807,7 @@ async function loadOrders(){
 
  const {data,error}=await db.from("orders")
   .select("*")
+  .is("archived_at",null)
   .order("created_at",{ascending:false})
   .limit(50);
 
@@ -579,7 +817,7 @@ async function loadOrders(){
  }
 
  if(!data.length){
-  el("orders").textContent="Belum ada pesanan.";
+  el("orders").textContent="Belum ada pesanan aktif.";
   return;
  }
 
@@ -617,6 +855,8 @@ async function loadOrders(){
      <div>
       ${i.sugar_level?`<span class="badge">${safe(i.sugar_level)}</span>`:""}
       ${i.egg_doneness?`<span class="badge">Telur: ${safe(i.egg_doneness)}</span>`:""}
+      ${i.water_temperature?`<span class="badge">Suhu: ${safe(i.water_temperature)}</span>`:""}
+      ${i.spice_level?`<span class="badge">Pedas: ${safe(i.spice_level)}</span>`:""}
      </div>
     </div>
    `).join("")}
@@ -653,6 +893,33 @@ async function cancelOrder(id){
 
  if(error)alert(error.message);
  else loadOrders();
+}
+
+async function archiveAllOrders(){
+ if(!confirm(
+  "Arsipkan semua pesanan yang saat ini ada di daftar?\n\n"+
+  "Pesanan akan disembunyikan dari daftar aktif, tetapi data tetap tersimpan. Stok tidak berubah."
+ ))return;
+
+ const button=document.querySelector(
+  'button[onclick="archiveAllOrders()"]'
+ );
+
+ button.disabled=true;
+ button.textContent="Mengarsipkan...";
+
+ const {data,error}=await db.rpc("archive_all_orders");
+
+ button.disabled=false;
+ button.textContent="Bersihkan Semua Daftar Pesanan";
+
+ if(error){
+  alert("Gagal mengarsipkan pesanan: "+error.message);
+  return;
+ }
+
+ alert(data+" pesanan berhasil diarsipkan. Data tetap tersimpan.");
+ await loadOrders();
 }
 
 function renderCategoryOptions(){
