@@ -1,0 +1,321 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laoban - Sistem Pelayan</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f3ef;color:#292521;font-family:Arial,sans-serif}
+header{background:#292521;color:white;padding:18px;font-size:22px;font-weight:bold}
+main{max-width:800px;margin:auto;padding:15px 12px 90px}
+.card{background:white;border-radius:14px;padding:16px;margin-bottom:13px;box-shadow:0 3px 12px #0000000c}
+h2{font-size:18px;margin:0 0 13px}
+input,textarea,select{width:100%;padding:12px;border:1px solid #ddd;border-radius:9px;margin:6px 0 12px;font-size:15px}
+button{border:0;background:#a7352b;color:white;padding:11px 14px;border-radius:9px;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.4}
+.secondary{background:#eee9e2;color:#292521}
+.danger{background:#8e2923}
+.green{background:#26734d}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.item{border:1px solid #e8e3dc;border-radius:10px;padding:11px;margin:8px 0}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.muted{font-size:12px;color:#777}
+.tabs{display:flex;gap:7px;overflow:auto;margin-bottom:10px}
+.tabs button{white-space:nowrap}
+.active{background:#f3dfdc;color:#8e2923;border:1px solid #c77b72}
+.badge{font-size:12px;background:#eee;padding:5px 8px;border-radius:20px}
+.notice{padding:10px;border-radius:8px;background:#f9edda;margin:10px 0;font-size:13px}
+.error{background:#f8e2df;color:#8e2923}
+.success{background:#e2f3e9;color:#236642}
+nav{position:fixed;bottom:0;left:0;right:0;background:white;border-top:1px solid #ddd;display:flex;justify-content:center;gap:5px;padding:8px}
+nav button{flex:1;max-width:180px;background:white;color:#555;font-size:12px}
+nav button.active{background:#f3dfdc;color:#8e2923}
+.hidden{display:none!important}
+label{font-size:13px;font-weight:bold}
+@media(min-width:600px){.grid{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<header>LAOBAN <span style="font-size:12px;font-weight:normal">| Sistem Pelayan</span></header>
+<main>
+
+<section id="login" class="card">
+<h2>Login Pelayan</h2>
+<label>Email</label>
+<input id="email" type="email" placeholder="waiter1@gmail.com">
+<label>Password</label>
+<input id="password" type="password" placeholder="Password akun">
+<button onclick="login()" style="width:100%">Masuk</button>
+<div id="loginMsg"></div>
+</section>
+
+<section id="application" class="hidden">
+<div class="row card">
+<div><b id="staffName">Pelayan</b><div class="muted">Laoban Internal</div></div>
+<button class="secondary" onclick="logout()">Keluar</button>
+</div>
+
+<section id="orderPage">
+<div class="card">
+<h2>1. Pilih Ruangan</h2>
+<div id="rooms" class="grid"></div>
+</div>
+
+<div class="card">
+<h2>2. Pilih Meja</h2>
+<div id="tables" class="grid"></div>
+</div>
+
+<div class="card">
+<div class="row">
+<h2>3. Pilih Menu</h2>
+<span id="selectedTable" class="badge">Belum pilih meja</span>
+</div>
+<div id="categories" class="tabs"></div>
+<div id="menus"></div>
+<label>Catatan pesanan</label>
+<textarea id="note" placeholder="Catatan khusus pelanggan"></textarea>
+<div class="row">
+<b id="totalItems">0 porsi</b>
+<button id="sendOrder" onclick="sendOrder()" disabled>Kirim Pesanan</button>
+</div>
+<div id="orderMsg"></div>
+</div>
+</section>
+
+<section id="historyPage" class="hidden">
+<div class="card">
+<div class="row"><h2>Daftar Pesanan</h2><button class="secondary" onclick="loadOrders()">Muat ulang</button></div>
+<div id="orders"></div>
+</div>
+</section>
+
+<section id="stockPage" class="hidden">
+<div class="card">
+<h2>Pengelolaan Stok</h2>
+<p class="muted">Setiap perubahan stok akan dicatat.</p>
+<div id="stockList"></div>
+</div>
+</section>
+</section>
+</main>
+
+<nav id="navigation" class="hidden">
+<button id="navOrder" class="active" onclick="showPage('orderPage',this)">Pesanan Baru</button>
+<button onclick="showPage('historyPage',this)">Daftar Pesanan</button>
+<button onclick="showPage('stockPage',this)">Stok Menu</button>
+</nav>
+
+<script>
+const PROJECT_URL="https://rfhiwehjkvetfbczpdlj.supabase.co";
+const PUBLIC_KEY="sb_publishable_eql4V3psPuJ50bY6SBADxw_fngIM6Gz";
+const db=supabase.createClient(PROJECT_URL,PUBLIC_KEY);
+
+let user=null,profile=null,rooms=[],tables=[],menus=[];
+let room=null,table=null,category="Semua",cart={};
+
+function el(id){return document.getElementById(id)}
+function safe(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function message(id,text,type="notice"){
+ el(id).innerHTML=text?`<div class="notice ${type}">${safe(text)}</div>`:"";
+}
+
+async function login(){
+ message("loginMsg","");
+ const {data,error}=await db.auth.signInWithPassword({
+  email:el("email").value.trim(),
+  password:el("password").value
+ });
+ if(error){message("loginMsg",error.message,"error");return}
+ user=data.user;
+ await startApp();
+}
+
+async function logout(){
+ await db.auth.signOut();
+ user=null;profile=null;
+ el("application").classList.add("hidden");
+ el("navigation").classList.add("hidden");
+ el("login").classList.remove("hidden");
+}
+
+async function startApp(){
+ const {data,error}=await db.from("profiles")
+  .select("id,full_name,role,active")
+  .eq("id",user.id).maybeSingle();
+
+ if(error||!data||data.role!=="waiter"||!data.active){
+  await db.auth.signOut();
+  message("loginMsg",error?.message||"Akun bukan pelayan aktif.","error");
+  return;
+ }
+
+ profile=data;
+ el("staffName").textContent=data.full_name;
+ el("login").classList.add("hidden");
+ el("application").classList.remove("hidden");
+ el("navigation").classList.remove("hidden");
+ await loadBase();
+}
+
+async function loadBase(){
+ const [r,t,m]=await Promise.all([
+  db.from("rooms").select("*").order("id"),
+  db.from("restaurant_tables").select("*").order("id"),
+  db.from("menu_items").select("*").eq("active",true).order("category").order("name")
+ ]);
+ if(r.error||t.error||m.error){
+  alert(r.error?.message||t.error?.message||m.error?.message);return;
+ }
+ rooms=r.data||[];tables=t.data||[];menus=m.data||[];
+ renderRooms();renderTables();renderCategories();renderMenus();
+}
+
+function renderRooms(){
+ el("rooms").innerHTML=rooms.map(r=>
+ `<button class="${room===r.id?"active":"secondary"}" onclick="chooseRoom('${safe(r.id)}')">Ruangan ${safe(r.id)}<br><small>${r.table_count} meja</small></button>`
+ ).join("");
+}
+function chooseRoom(id){
+ room=id;table=null;cart={};
+ renderRooms();renderTables();updateCart();
+ el("selectedTable").textContent="Belum pilih meja";
+}
+function renderTables(){
+ const list=tables.filter(t=>t.room_id===room);
+ el("tables").innerHTML=list.map(t=>
+ `<button class="${table===t.id?"active":"secondary"}" onclick="chooseTable('${safe(t.id)}')">Meja ${t.table_number}</button>`
+ ).join("")||'<p class="muted">Pilih ruangan dahulu.</p>';
+}
+function chooseTable(id){
+ table=id;renderTables();
+ el("selectedTable").textContent="Meja "+id;
+ updateCart();
+}
+function renderCategories(){
+ const cats=["Semua",...new Set(menus.map(m=>m.category))];
+ el("categories").innerHTML=cats.map(c=>
+ `<button class="${category===c?"active":"secondary"}" onclick="chooseCategory('${safe(c)}')">${safe(c)}</button>`
+ ).join("");
+}
+function chooseCategory(c){
+ category=c;renderCategories();renderMenus();
+}
+function renderMenus(){
+ const list=category==="Semua"?menus:menus.filter(m=>m.category===category);
+ el("menus").innerHTML=list.map(m=>`
+ <div class="item row">
+ <div><b>${safe(m.name)}</b><div class="muted">${safe(m.category)} · Stok ${m.stock}</div></div>
+ <div class="row">
+ <button class="secondary" onclick="changeQty('${m.id}',-1)">−</button>
+ <b>${cart[m.id]||0}</b>
+ <button onclick="changeQty('${m.id}',1)" ${m.stock<=0?"disabled":""}>+</button>
+ </div>
+ </div>`).join("")||'<p class="muted">Tidak ada menu aktif.</p>';
+}
+function changeQty(id,delta){
+ const m=menus.find(x=>x.id===id);
+ const n=(cart[id]||0)+delta;
+ if(n<0)return;
+ if(n>m.stock){message("orderMsg","Stok tidak mencukupi.","error");return}
+ if(n===0)delete cart[id];else cart[id]=n;
+ renderMenus();updateCart();
+}
+function updateCart(){
+ const count=Object.values(cart).reduce((a,b)=>a+b,0);
+ el("totalItems").textContent=count+" porsi";
+ el("sendOrder").disabled=!table||count===0;
+}
+
+async function sendOrder(){
+ const items=Object.entries(cart).map(([menu_id,quantity])=>({menu_id,quantity}));
+ el("sendOrder").disabled=true;
+ message("orderMsg","Mengirim pesanan...");
+ const {data,error}=await db.rpc("create_order",{
+  p_table_id:table,p_items:items,p_note:el("note").value.trim()
+ });
+ if(error){
+  message("orderMsg",error.message,"error");
+  el("sendOrder").disabled=false;return;
+ }
+ cart={};el("note").value="";
+ message("orderMsg","Pesanan #"+data+" berhasil dikirim.","success");
+ await loadBase();updateCart();
+}
+
+function showPage(id,button){
+ ["orderPage","historyPage","stockPage"].forEach(p=>el(p).classList.toggle("hidden",p!==id));
+ document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
+ button.classList.add("active");
+ if(id==="historyPage")loadOrders();
+ if(id==="stockPage")loadStock();
+}
+
+async function loadOrders(){
+ el("orders").innerHTML="Memuat pesanan...";
+ const {data,error}=await db.from("orders").select("*").order("created_at",{ascending:false}).limit(50);
+ if(error){el("orders").textContent=error.message;return}
+ if(!data.length){el("orders").textContent="Belum ada pesanan.";return}
+ const ids=data.map(o=>o.id);
+ const result=await db.from("order_items").select("*").in("order_id",ids);
+ if(result.error){el("orders").textContent=result.error.message;return}
+ const items=result.data||[];
+ el("orders").innerHTML=data.map(o=>{
+  const lines=items.filter(i=>i.order_id===o.id);
+  return `<div class="item">
+   <div class="row"><b>Pesanan #${o.id}</b><span class="badge">${safe(o.status)}</span></div>
+   <p class="muted">Meja ${safe(o.table_id)} · ${new Date(o.created_at).toLocaleString("id-ID")}</p>
+   ${lines.map(i=>`<div>${safe(i.menu_name)} × ${i.quantity}</div>`).join("")}
+   ${o.note?`<p class="muted">Catatan: ${safe(o.note)}</p>`:""}
+   <div class="row" style="margin-top:10px;flex-wrap:wrap">
+   ${o.status==="Menunggu"?`<button onclick="updateStatus(${o.id},'Diproses')">Proses</button>`:""}
+   ${o.status==="Diproses"?`<button class="green" onclick="updateStatus(${o.id},'Selesai')">Selesai</button>`:""}
+   ${o.status!=="Selesai"&&o.status!=="Dibatalkan"?`<button class="danger" onclick="cancelOrder(${o.id})">Batalkan</button>`:""}
+   </div></div>`;
+ }).join("");
+}
+
+async function updateStatus(id,status){
+ if(!confirm("Ubah status pesanan #"+id+" menjadi "+status+"?"))return;
+ const {error}=await db.rpc("update_order_status",{p_order_id:id,p_status:status});
+ if(error)alert(error.message);else loadOrders();
+}
+async function cancelOrder(id){
+ if(!confirm("Batalkan pesanan #"+id+"? Stok akan dikembalikan."))return;
+ const {error}=await db.rpc("cancel_order",{p_order_id:id});
+ if(error)alert(error.message);else loadOrders();
+}
+
+async function loadStock(){
+ el("stockList").innerHTML="Memuat stok...";
+ const {data,error}=await db.from("menu_items").select("*").eq("active",true).order("category").order("name");
+ if(error){el("stockList").textContent=error.message;return}
+ menus=data||[];
+ el("stockList").innerHTML=menus.map(m=>`
+ <div class="item row">
+ <div><b>${safe(m.name)}</b><div class="muted">${safe(m.category)} · ${m.stock} porsi</div></div>
+ <button class="secondary" onclick="adjustStock('${m.id}','${safe(m.name)}')">Ubah stok</button>
+ </div>`).join("");
+}
+async function adjustStock(id,name){
+ const raw=prompt("Perubahan stok "+name+". Gunakan angka positif untuk menambah, negatif untuk mengurangi.");
+ if(raw===null)return;
+ const change=Number(raw);
+ if(!Number.isInteger(change)||change===0){alert("Masukkan angka bulat selain nol.");return}
+ const reason=prompt("Alasan perubahan stok:");
+ if(!reason?.trim()){alert("Alasan wajib diisi.");return}
+ const {error}=await db.rpc("adjust_stock",{p_menu_id:id,p_change:change,p_reason:reason.trim()});
+ if(error)alert(error.message);else{alert("Stok berhasil diubah.");loadStock()}
+}
+
+async function restoreSession(){
+ const {data}=await db.auth.getSession();
+ if(data.session){user=data.session.user;await startApp()}
+}
+restoreSession();
+</script>
+</body>
+</html>
