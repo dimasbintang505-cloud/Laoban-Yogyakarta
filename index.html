@@ -217,6 +217,9 @@ let user=null,profile=null,rooms=[],tables=[],menus=[];
 let room=null,table=null,category="Semua",stockCategory="Semua",cart={};
 let sugarSelections={},eggSelections={},waterSelections={},spiceSelections={};
 
+const SHIFT_LOGIN_KEY="laoban_shift_login_date";
+let shiftLogoutTimer=null;
+
 const protectedCategories=[
  "minuman dingin",
  "minuman panas",
@@ -269,9 +272,193 @@ function message(id,text,type="notice"){
   :"";
 }
 
+/* =========================
+   SISTEM LOGIN HARIAN
+   WIB: login 05.00-21.59
+   Logout otomatis pukul 22.00
+========================= */
+
+function getWIBInfo(){
+ const parts=new Intl.DateTimeFormat("en-GB",{
+  timeZone:"Asia/Jakarta",
+  year:"numeric",
+  month:"2-digit",
+  day:"2-digit",
+  hour:"2-digit",
+  minute:"2-digit",
+  hourCycle:"h23"
+ }).formatToParts(new Date());
+
+ const values={};
+ parts.forEach(p=>values[p.type]=p.value);
+
+ return {
+  date:`${values.year}-${values.month}-${values.day}`,
+  hour:Number(values.hour),
+  minute:Number(values.minute)
+ };
+}
+
+function isShiftOpen(){
+ const wib=getWIBInfo();
+ return wib.hour>=5 && wib.hour<22;
+}
+
+function clearShiftTimer(){
+ if(shiftLogoutTimer){
+  clearTimeout(shiftLogoutTimer);
+  shiftLogoutTimer=null;
+ }
+}
+
+function scheduleShiftLogout(){
+ clearShiftTimer();
+
+ const wib=getWIBInfo();
+
+ const targetUTC=
+  Date.UTC(
+   Number(wib.date.slice(0,4)),
+   Number(wib.date.slice(5,7))-1,
+   Number(wib.date.slice(8,10)),
+   22,0,0
+  )-(7*60*60*1000);
+
+ const delay=Math.max(0,targetUTC-Date.now());
+
+ shiftLogoutTimer=setTimeout(async()=>{
+  await endShiftSession(
+   "Waktu operasional berakhir pukul 22.00 WIB. Silakan login kembali besok mulai pukul 05.00."
+  );
+ },delay);
+}
+
+async function endShiftSession(info=""){
+ clearShiftTimer();
+
+ localStorage.removeItem(SHIFT_LOGIN_KEY);
+
+ await db.auth.signOut();
+
+ user=null;
+ profile=null;
+ room=null;
+ table=null;
+ cart={};
+
+ el("application").classList.add("hidden");
+ el("navigation").classList.add("hidden");
+ el("login").classList.remove("hidden");
+
+ if(info){
+  message("loginMsg",info,"error");
+ }
+}
+
+async function restoreSession(){
+ const {data,error}=await db.auth.getSession();
+
+ if(error||!data.session){
+  localStorage.removeItem(SHIFT_LOGIN_KEY);
+  return;
+ }
+
+ const savedDate=localStorage.getItem(SHIFT_LOGIN_KEY);
+ const today=getWIBInfo().date;
+
+ if(!isShiftOpen()||savedDate!==today){
+  await endShiftSession(
+   isShiftOpen()
+    ?"Sesi login hari sebelumnya sudah berakhir. Silakan login kembali."
+    :"Login hanya tersedia pukul 05.00 sampai 22.00 WIB."
+  );
+  return;
+ }
+
+ user=data.session.user;
+
+ const success=await startApp();
+
+ if(success){
+  scheduleShiftLogout();
+ }else{
+  localStorage.removeItem(SHIFT_LOGIN_KEY);
+ }
+}
+
+async function login(){
+ message("loginMsg","");
+
+ if(!isShiftOpen()){
+  message(
+   "loginMsg",
+   "Login hanya tersedia pukul 05.00 sampai 22.00 WIB.",
+   "error"
+  );
+  return;
+ }
+
+ const {data,error}=await db.auth.signInWithPassword({
+  email:el("email").value.trim(),
+  password:el("password").value
+ });
+
+ if(error){
+  message("loginMsg",error.message,"error");
+  return;
+ }
+
+ user=data.user;
+
+ const success=await startApp();
+
+ if(!success){
+  localStorage.removeItem(SHIFT_LOGIN_KEY);
+  return;
+ }
+
+ localStorage.setItem(
+  SHIFT_LOGIN_KEY,
+  getWIBInfo().date
+ );
+
+ scheduleShiftLogout();
+}
+
+async function logout(){
+ await endShiftSession();
+}
+
+/* Periksa jam ketika pengguna kembali ke aplikasi */
+document.addEventListener("visibilitychange",async()=>{
+ if(document.visibilityState==="visible"&&user){
+  const savedDate=localStorage.getItem(SHIFT_LOGIN_KEY);
+
+  if(!isShiftOpen()||savedDate!==getWIBInfo().date){
+   await endShiftSession(
+    "Sesi login telah berakhir. Login tersedia kembali pukul 05.00 WIB."
+   );
+  }else{
+   scheduleShiftLogout();
+  }
+ }
+});
+
+window.addEventListener("focus",async()=>{
+ if(user){
+  const savedDate=localStorage.getItem(SHIFT_LOGIN_KEY);
+
+  if(!isShiftOpen()||savedDate!==getWIBInfo().date){
+   await endShiftSession(
+    "Sesi login telah berakhir. Login tersedia kembali pukul 05.00 WIB."
+   );
+  }
+ }
+});
+
 /* Nomor pesanan yang ditampilkan kepada pelayan */
 function getDisplayOrderNumber(order){
- return order.order_number ?? order.id;
+ return order.order_number??order.id;
 }
 
 /* Format tanggal pesanan berdasarkan tanggal WIB dari database */
@@ -292,37 +479,6 @@ function formatOrderDate(date){
  });
 }
 
-async function login(){
- message("loginMsg","");
-
- const {data,error}=await db.auth.signInWithPassword({
-  email:el("email").value.trim(),
-  password:el("password").value
- });
-
- if(error){
-  message("loginMsg",error.message,"error");
-  return;
- }
-
- user=data.user;
- await startApp();
-}
-
-async function logout(){
- await db.auth.signOut();
-
- user=null;
- profile=null;
- room=null;
- table=null;
- cart={};
-
- el("application").classList.add("hidden");
- el("navigation").classList.add("hidden");
- el("login").classList.remove("hidden");
-}
-
 async function startApp(){
  const {data,error}=await db.from("profiles")
   .select("id,full_name,role,active")
@@ -331,8 +487,15 @@ async function startApp(){
 
  if(error||!data||data.role!=="waiter"||!data.active){
   await db.auth.signOut();
+  user=null;
+  profile=null;
+
+  el("application").classList.add("hidden");
+  el("navigation").classList.add("hidden");
+  el("login").classList.remove("hidden");
+
   message("loginMsg",error?.message||"Akun bukan pelayan aktif.","error");
-  return;
+  return false;
  }
 
  profile=data;
@@ -343,6 +506,8 @@ async function startApp(){
  el("navigation").classList.remove("hidden");
 
  await loadBase();
+
+ return true;
 }
 
 async function loadBase(){
@@ -798,10 +963,6 @@ async function sendOrder(){
   return;
  }
 
- /*
-   create_order mengembalikan ID asli database.
-   Ambil order_number untuk ditampilkan kepada pelayan.
- */
  const {data:createdOrder,error:lookupError}=await db
   .from("orders")
   .select("order_number,order_date")
@@ -1247,6 +1408,7 @@ async function deleteCategory(){
  await loadStock();
 }
 
+/* Jalankan pemeriksaan sesi ketika halaman pertama kali dibuka */
 restoreSession();
 </script>
 </body>
