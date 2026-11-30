@@ -47,6 +47,7 @@ label{font-size:13px;font-weight:bold}
 .cart-remove{background:#f8e2df;color:#8e2923;padding:9px 11px}
 .review-title{margin-bottom:8px}
 .empty-cart{padding:15px;text-align:center;background:#f5f3ef;border-radius:9px;color:#777;font-size:13px}
+.order-number{font-size:17px;font-weight:bold;color:#8e2923}
 @media(min-width:600px){.grid{grid-template-columns:repeat(4,1fr)}}
 </style>
 </head>
@@ -131,7 +132,7 @@ Kirim Pesanan
 <h2>Daftar Pesanan</h2>
 <button class="secondary" onclick="loadOrders()">Muat ulang</button>
 </div>
-<p class="muted">Pesanan yang sudah diarsipkan tidak ditampilkan di daftar aktif.</p>
+<p class="muted">Nomor pesanan dimulai kembali dari #1 setiap hari. Pesanan yang diarsipkan tidak ditampilkan.</p>
 <button class="danger" onclick="archiveAllOrders()" style="width:100%;margin-bottom:12px">
 Bersihkan Semua Daftar Pesanan
 </button>
@@ -266,6 +267,29 @@ function message(id,text,type="notice"){
  el(id).innerHTML=text
   ?`<div class="notice ${type}">${safe(text)}</div>`
   :"";
+}
+
+/* Nomor pesanan yang ditampilkan kepada pelayan */
+function getDisplayOrderNumber(order){
+ return order.order_number ?? order.id;
+}
+
+/* Format tanggal pesanan berdasarkan tanggal WIB dari database */
+function formatOrderDate(date){
+ if(!date)return "-";
+
+ const parts=String(date).split("-");
+ if(parts.length!==3)return date;
+
+ return new Date(
+  Number(parts[0]),
+  Number(parts[1])-1,
+  Number(parts[2])
+ ).toLocaleDateString("id-ID",{
+  day:"numeric",
+  month:"long",
+  year:"numeric"
+ });
 }
 
 async function login(){
@@ -774,6 +798,18 @@ async function sendOrder(){
   return;
  }
 
+ /*
+   create_order mengembalikan ID asli database.
+   Ambil order_number untuk ditampilkan kepada pelayan.
+ */
+ const {data:createdOrder,error:lookupError}=await db
+  .from("orders")
+  .select("order_number,order_date")
+  .eq("id",data)
+  .single();
+
+ const displayNumber=createdOrder?.order_number??data;
+
  cart={};
  sugarSelections={};
  eggSelections={};
@@ -781,7 +817,19 @@ async function sendOrder(){
  spiceSelections={};
  el("note").value="";
 
- message("orderMsg","Pesanan #"+data+" berhasil dikirim.","success");
+ if(lookupError){
+  message(
+   "orderMsg",
+   "Pesanan berhasil dikirim. Nomor pesanan: #"+displayNumber,
+   "success"
+  );
+ }else{
+  message(
+   "orderMsg",
+   "Pesanan #"+displayNumber+" berhasil dikirim.",
+   "success"
+  );
+ }
 
  await loadBase();
  updateCart();
@@ -836,17 +884,25 @@ async function loadOrders(){
 
  el("orders").innerHTML=data.map(o=>{
   const lines=items.filter(i=>i.order_id===o.id);
+  const number=getDisplayOrderNumber(o);
+  const dateLabel=formatOrderDate(o.order_date);
 
   return `
   <div class="item">
    <div class="row">
-    <b>Pesanan #${o.id}</b>
+    <div>
+     <div class="order-number">Pesanan #${safe(number)}</div>
+     <div class="muted">${safe(dateLabel)}</div>
+    </div>
     <span class="badge">${safe(o.status)}</span>
    </div>
 
    <p class="muted">
     Meja ${safe(o.table_id)} ·
-    ${new Date(o.created_at).toLocaleString("id-ID")}
+    ${new Date(o.created_at).toLocaleTimeString("id-ID",{
+     hour:"2-digit",
+     minute:"2-digit"
+    })} WIB
    </p>
 
    ${lines.map(i=>`
@@ -864,16 +920,16 @@ async function loadOrders(){
    ${o.note?`<p class="muted">Catatan: ${safe(o.note)}</p>`:""}
 
    <div class="row" style="margin-top:10px;flex-wrap:wrap">
-    ${o.status==="Menunggu"?`<button onclick="updateStatus(${o.id},'Diproses')">Proses</button>`:""}
-    ${o.status==="Diproses"?`<button class="green" onclick="updateStatus(${o.id},'Selesai')">Selesai</button>`:""}
-    ${o.status!=="Selesai"&&o.status!=="Dibatalkan"?`<button class="danger" onclick="cancelOrder(${o.id})">Batalkan</button>`:""}
+    ${o.status==="Menunggu"?`<button onclick="updateStatus(${o.id},'Diproses',${Number(number)})">Proses</button>`:""}
+    ${o.status==="Diproses"?`<button class="green" onclick="updateStatus(${o.id},'Selesai',${Number(number)})">Selesai</button>`:""}
+    ${o.status!=="Selesai"&&o.status!=="Dibatalkan"?`<button class="danger" onclick="cancelOrder(${o.id},${Number(number)})">Batalkan</button>`:""}
    </div>
   </div>`;
  }).join("");
 }
 
-async function updateStatus(id,status){
- if(!confirm("Ubah status pesanan #"+id+" menjadi "+status+"?"))return;
+async function updateStatus(id,status,number){
+ if(!confirm("Ubah status pesanan #"+number+" menjadi "+status+"?"))return;
 
  const {error}=await db.rpc("update_order_status",{
   p_order_id:id,
@@ -884,8 +940,8 @@ async function updateStatus(id,status){
  else loadOrders();
 }
 
-async function cancelOrder(id){
- if(!confirm("Batalkan pesanan #"+id+"? Stok akan dikembalikan."))return;
+async function cancelOrder(id,number){
+ if(!confirm("Batalkan pesanan #"+number+"? Stok akan dikembalikan."))return;
 
  const {error}=await db.rpc("cancel_order",{
   p_order_id:id
@@ -942,7 +998,6 @@ function renderDeleteCategoryOptions(){
   ).join("");
 }
 
-/* Kategori pengelolaan stok */
 function renderStockCategories(){
  const cats=["Semua",...new Set(menus.map(m=>m.category))];
 
@@ -961,7 +1016,6 @@ function chooseStockCategory(c){
  renderStockList();
 }
 
-/* Daftar stok mengikuti kategori yang dipilih */
 function renderStockList(){
  const search=el("stockSearch").value.trim().toLowerCase();
 
@@ -1191,15 +1245,6 @@ async function deleteCategory(){
 
  await loadBase();
  await loadStock();
-}
-
-async function restoreSession(){
- const {data}=await db.auth.getSession();
-
- if(data.session){
-  user=data.session.user;
-  await startApp();
- }
 }
 
 restoreSession();
